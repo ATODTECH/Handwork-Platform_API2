@@ -21,6 +21,7 @@ from services.views.admin_overview import admin_overview
 from services.views.admin_analytics import admin_analytics
 from services.views.admin_notifications import admin_notifications
 from services.views.admin_bookings import AdminBookingViewSet
+from services.views.advances import AdminAdvanceViewSet, AdvanceRequestViewSet
 from services.views.admin_marketplace import AdminOfferViewSet, AdminRequestViewSet
 from services.views.marketplace import JobRequestViewSet, OfferViewSet
 from services.views.service import ServiceViewSet, ServiceSearchViewSet, CategoryViewSet, GetServices
@@ -53,6 +54,8 @@ router.register("admin/services", AdminServiceViewSet, basename="admin-services"
 router.register("withdrawals", WithdrawalViewSet, basename="withdrawals")
 router.register("admin/withdrawals", AdminWithdrawalViewSet, basename="admin-withdrawals")
 router.register("admin/bookings", AdminBookingViewSet, basename="admin-bookings")
+router.register("advances", AdvanceRequestViewSet, basename="advances")
+router.register("admin/advances", AdminAdvanceViewSet, basename="admin-advances")
 router.register("admin/requests", AdminRequestViewSet, basename="admin-requests")
 router.register("admin/offers", AdminOfferViewSet, basename="admin-offers")
 router.register("requests", JobRequestViewSet, basename="job-requests")

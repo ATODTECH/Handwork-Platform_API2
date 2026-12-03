@@ -645,7 +645,7 @@ class BookingLifecycleTests(BookingTestCase):
         self.client.force_authenticate(make_user("staff@example.com", is_staff=True))
         response = self.client.post(f"/api/admin/bookings/{booking.id}/resolve", {"outcome": "refund", "note": "No-show"}, format="json")
         self.assertEqual(self.data(response)["status"], "Refunded")
-        refund.assert_called_once_with("full_1_1")
+        refund.assert_called_once_with("full_1_1", None)
         self.artisan.refresh_from_db()
         self.assertEqual(self.artisan.wallet_balance, 0)
 

@@ -172,3 +172,47 @@ class Withdrawal(models.Model):
     def __str__(self):
         return f"{self.artisan.email} - ₦{self.amount} ({self.status})"
 
+
+
+class AdvanceRequest(models.Model):
+    """
+    An artisan asking for part of a paid job's money before it's done, e.g. to buy materials. The customer
+    confirms it's genuine, then an admin releases it: it's added to the artisan's wallet and, when their bank
+    account is verified, sent straight to it. Advances are taken off what the artisan is paid when the job is
+    released. Together they can't be more than MAX_SHARE of what the customer paid.
+
+        PENDING (customer to confirm) -> APPROVED (staff to release) -> RELEASED
+        -> DECLINED (by the customer) / REJECTED (by staff) / CANCELLED (artisan withdrew it, or the job moved on)
+    """
+    MAX_SHARE = Decimal('0.50')
+    STATUS = (
+        ("PENDING", "Waiting for the customer"),
+        ("APPROVED", "Waiting for staff"),
+        ("RELEASED", "Released"),
+        ("DECLINED", "Declined by the customer"),
+        ("REJECTED", "Rejected by staff"),
+        ("CANCELLED", "Cancelled"),
+    )
+    OPEN_STATUSES = ("PENDING", "APPROVED")
+
+    booking = models.ForeignKey(BookArtisan, on_delete=models.PROTECT, related_name='advance_requests')
+    artisan = models.ForeignKey(User, on_delete=models.PROTECT, related_name='advance_requests')
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    # What the money is for, in the artisan's words
+    reason = models.TextField()
+    status = models.CharField(max_length=10, choices=STATUS, default="PENDING")
+    customer_responded_at = models.DateTimeField(null=True, blank=True)
+    # Why the customer declined, why staff rejected it, or why it was cancelled
+    note = models.TextField(blank=True, default="")
+    reviewed_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    released_at = models.DateTimeField(null=True, blank=True)
+    # The transfer that sent it to the artisan's bank, if one was made
+    withdrawal = models.OneToOneField(Withdrawal, on_delete=models.SET_NULL, null=True, blank=True, related_name='advance')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"Advance #{self.id} - ₦{self.amount} for booking {self.booking_id} ({self.status})"

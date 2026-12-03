@@ -1,8 +1,9 @@
 from rest_framework import serializers
 from . import BookArtisan, Skill, Rating, RatingSerializers
-from services.models.job_models import MaterialQuote
+from services.models.job_models import AdvanceRequest, MaterialQuote
 from django.shortcuts import get_list_or_404
 from django.utils import timezone
+from decimal import Decimal
 # from datetime import datetime
 
 # Paid and not yet settled: the customer and artisan see each other's phone number to arrange the job
@@ -64,7 +65,25 @@ class ArtisanBookingSerializers(serializers.ModelSerializer):
         review = getattr(instance, 'review', None)
         representation['review'] = ({"id": review.id, "star": review.star} if review and review.hidden_at is None else None)
         representation['amount_due'] = self.get_amount_due(instance)
+        representation['advance'] = self.get_advance(instance)
         return representation
+
+    def get_advance(self, booking):
+        """Advances on a paid job, for its customer and artisan: the limit, what's left, and every request"""
+        from services.advances import (advance_available, advance_cap, advanced_total, amount_paid,
+                                       can_request_advance, takes_advances)
+        request = self.context.get('request')
+        if not takes_advances(booking) or request is None or request.user.pk not in (booking.client_id, booking.artisan_id):
+            return None
+        return {
+            "paid": str(amount_paid(booking)),
+            "cap": str(advance_cap(booking)),
+            "released": str(advanced_total(booking)),
+            "available": str(advance_available(booking)),
+            "can_request": can_request_advance(booking) and not booking.advance_requests.filter(
+                status__in=AdvanceRequest.OPEN_STATUSES).exists(),
+            "requests": AdvanceRequestSerializer(booking.advance_requests.all(), many=True).data,
+        }
 
     def get_amount_due(self, booking):
         """What the customer pays: the price less a referral discount (one held for it, or the next one they'd use)"""
@@ -127,6 +146,83 @@ class MaterialQuoteSerializer(serializers.ModelSerializer):
 
         return data
 
+class AdvanceRequestSerializer(serializers.ModelSerializer):
+    """An advance request as the customer and artisan see it"""
+    sent_to_bank = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AdvanceRequest
+        fields = ('id', 'booking', 'amount', 'reason', 'status', 'note', 'created_at', 'customer_responded_at',
+                  'released_at', 'sent_to_bank')
+        read_only_fields = fields
+
+    def get_sent_to_bank(self, advance):
+        """Whether the release went straight to the artisan's bank (False: it's in their wallet balance)"""
+        withdrawal = advance.withdrawal
+        return bool(withdrawal and withdrawal.status in ("PROCESSING", "PAID"))
+
+
+class RequestAdvanceSerializer(serializers.Serializer):
+    booking = serializers.IntegerField()
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('1'))
+    reason = serializers.CharField(min_length=10, max_length=1000, trim_whitespace=True)
+
+
+class DeclineAdvanceSerializer(serializers.Serializer):
+    reason = serializers.CharField(max_length=1000, trim_whitespace=True, required=False, allow_blank=True)
+
+
+class RejectAdvanceSerializer(serializers.Serializer):
+    reason = serializers.CharField(max_length=1000, trim_whitespace=True)
+
+
+class AdminAdvanceSerializer(serializers.ModelSerializer):
+    """An advance request with what staff need to decide: the job, both people and the money"""
+    sent_to_bank = serializers.SerializerMethodField()
+    artisan = serializers.SerializerMethodField()
+    client = serializers.SerializerMethodField()
+    reviewed_by = serializers.SerializerMethodField()
+    job = serializers.SerializerMethodField()
+    withdrawal_status = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AdvanceRequest
+        fields = ('id', 'booking', 'amount', 'reason', 'status', 'note', 'created_at', 'customer_responded_at',
+                  'reviewed_by', 'reviewed_at', 'released_at', 'sent_to_bank', 'withdrawal_status', 'artisan',
+                  'client', 'job')
+        read_only_fields = fields
+
+    get_sent_to_bank = AdvanceRequestSerializer.get_sent_to_bank
+
+    def get_artisan(self, advance):
+        return AdminBookingSerializer.person(advance.artisan)
+
+    def get_client(self, advance):
+        return AdminBookingSerializer.person(advance.booking.client)
+
+    def get_reviewed_by(self, advance):
+        reviewer = advance.reviewed_by
+        return (f"{reviewer.first_name} {reviewer.last_name}".strip() or reviewer.email) if reviewer else None
+
+    def get_withdrawal_status(self, advance):
+        return advance.withdrawal.status if advance.withdrawal else None
+
+    def get_job(self, advance):
+        from services.advances import advance_available, advance_cap, advanced_total, amount_paid
+        booking = advance.booking
+        return {
+            "id": booking.id,
+            "status": booking.status,
+            "services": [service.name for service in booking.services.all()],
+            "scheduled_date": booking.scheduled_date,
+            "agreed_amount": str(booking.agreed_amount) if booking.agreed_amount else None,
+            "paid": str(amount_paid(booking)),
+            "cap": str(advance_cap(booking)),
+            "released": str(advanced_total(booking)),
+            "available": str(advance_available(booking, exclude=advance)),
+        }
+
+
 class CancelBookingSerializer(serializers.Serializer):
     reason = serializers.CharField(max_length=1000, trim_whitespace=True, required=False, allow_blank=True)
 
@@ -139,6 +235,8 @@ class ResolveDisputeSerializer(serializers.Serializer):
     # release pays the artisan; refund returns the customer's payment
     outcome = serializers.ChoiceField(choices=("release", "refund"))
     note = serializers.CharField(max_length=2000, trim_whitespace=True)
+    # On a refund: also take back advances already released from the artisan's wallet and refund them too
+    recover_advance = serializers.BooleanField(required=False, default=False)
 
 
 class AdminBookingSerializer(serializers.ModelSerializer):
@@ -179,3 +277,14 @@ class AdminBookingSerializer(serializers.ModelSerializer):
     def get_resolved_by(self, booking):
         reviewer = booking.resolved_by
         return (f"{reviewer.first_name} {reviewer.last_name}".strip() or reviewer.email) if reviewer else None
+
+    def to_representation(self, booking):
+        from services.advances import advance_cap, advanced_total, amount_paid, takes_advances
+        representation = super().to_representation(booking)
+        representation['advance'] = {
+            "paid": str(amount_paid(booking)),
+            "cap": str(advance_cap(booking)),
+            "released": str(advanced_total(booking)),
+            "requests": AdvanceRequestSerializer(booking.advance_requests.all(), many=True).data,
+        } if takes_advances(booking) else None
+        return representation

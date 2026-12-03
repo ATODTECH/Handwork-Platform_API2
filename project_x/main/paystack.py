@@ -78,6 +78,12 @@ def send_transfer(amount, recipient_code, reference, reason):
     })
 
 
-def refund_charge(reference):
-    """Refunds a customer's payment in full; returns Paystack's refund (status: pending or processed)"""
-    return _request("POST", "/refund", json={"transaction": reference})
+def refund_charge(reference, amount=None):
+    """
+    Refunds a customer's payment, in full or (with `amount`, in naira) in part; returns Paystack's refund
+    (status: pending or processed)
+    """
+    body = {"transaction": reference}
+    if amount is not None:
+        body["amount"] = int(amount * 100)
+    return _request("POST", "/refund", json=body)

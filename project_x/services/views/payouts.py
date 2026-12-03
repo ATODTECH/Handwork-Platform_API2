@@ -20,7 +20,7 @@ from rest_framework.permissions import IsAdminUser
 from main.models import BankDetails, Notification, User
 from main.paystack import PaystackError, bank_code_for, create_recipient, resolve_account, send_transfer
 from main.permissions import IsArtisanPermission, IsStaffAdmin
-from services.models.job_models import BookArtisan, Transaction, Withdrawal
+from services.models.job_models import AdvanceRequest, BookArtisan, Transaction, Withdrawal
 from services.serializers.payout_serializers import (
     AdminWithdrawalSerializer, RejectWithdrawalSerializer, RequestWithdrawalSerializer, WithdrawalSerializer,
 )
@@ -109,23 +109,41 @@ def record_transfer(event, data):
 def wallet(request):
     """The artisan's balance, money on the way, payout account and recent activity"""
     artisan = User.objects.get(pk=request.user.pk)
+    # Advances already released, by booking: they come off what each job still has to pay
+    advanced = dict(
+        AdvanceRequest.objects.filter(artisan=artisan, status="RELEASED")
+        .values("booking").annotate(total=Sum("amount")).values_list("booking", "total")
+    )
     on_the_way = sum(
-        (artisan_share(booking.agreed_amount or booking.budget)
+        (artisan_share(booking.agreed_amount or booking.budget) - advanced.get(booking.id, Decimal('0'))
          for booking in BookArtisan.objects.filter(artisan=artisan, status__in=ON_THE_WAY_STATUSES, deposit_paid_at__isnull=True)),
         Decimal('0'),
     )
+    # An earning records the artisan's whole share of the job, advances included
     earnings = Transaction.objects.filter(artisan=artisan, transaction_type='EARNING').select_related('booking__client')
     total_earned = earnings.aggregate(total=Sum('net_amount'))['total'] or Decimal('0')
+
+    def job_for(booking):
+        return f"{booking.client.first_name} {booking.client.last_name}".strip() if booking else ""
 
     activity = [{
         "kind": "earning",
         "id": f"earning-{earning.id}",
-        "amount": earning.net_amount,
-        "description": (f"Job for {earning.booking.client.first_name} {earning.booking.client.last_name}".strip()
-                        if earning.booking else "Job payment"),
+        # What reached the wallet when the job was released
+        "amount": earning.net_amount - advanced.get(earning.booking_id, Decimal('0')),
+        "description": f"Job for {job_for(earning.booking)}" if earning.booking else "Job payment",
         "status": "PAID",
         "date": earning.created_at,
     } for earning in earnings.order_by('-created_at')[:50]]
+    activity += [{
+        "kind": "advance",
+        "id": f"advance-{advance.id}",
+        "amount": advance.amount,
+        "description": f"Advance for {job_for(advance.booking)}'s job",
+        "status": "PAID",
+        "date": advance.released_at,
+    } for advance in AdvanceRequest.objects.filter(artisan=artisan, status="RELEASED")
+        .select_related('booking__client').order_by('-released_at')[:50]]
     activity += [{
         "kind": "withdrawal",
         "id": f"withdrawal-{withdrawal.id}",
@@ -244,32 +262,8 @@ class AdminWithdrawalViewSet(viewsets.ReadOnlyModelViewSet):
             withdrawal.reviewed_at = timezone.now()
             withdrawal.save(update_fields=["status", "reviewed_by", "reviewed_at"])
 
-        try:
-            transfer = send_transfer(
-                withdrawal.amount, withdrawal.recipient_code, withdrawal.reference, "Handwork Expert earnings"
-            )
-        except PaystackError as error:
-            with transaction.atomic():
-                withdrawal = get_withdrawal_for_update(pk)
-                if withdrawal.status == "PROCESSING":
-                    mark_failed(withdrawal, f"Paystack: {error}")
-            logger.warning(f"Transfer for withdrawal {withdrawal.id} failed to start: {error}")
-            return response.Response(self.get_serializer(withdrawal).data)
-
-        with transaction.atomic():
-            withdrawal = get_withdrawal_for_update(pk)
-            withdrawal.transfer_code = transfer.get("transfer_code", "")
-            withdrawal.save(update_fields=["transfer_code"])
-            transfer_status = transfer.get("status")
-            if transfer_status == "success" and withdrawal.status == "PROCESSING":
-                mark_paid(withdrawal)
-            elif transfer_status == "failed" and withdrawal.status == "PROCESSING":
-                mark_failed(withdrawal, "The bank didn't accept the transfer.")
-            elif transfer_status == "otp":
-                # Stays PROCESSING: Paystack waits for an OTP, which API transfers can't give
-                withdrawal.note = "Paystack is waiting for an OTP. Turn off OTP for transfers in the Paystack dashboard, then finish it there."
-                withdrawal.save(update_fields=["note"])
-        logger.info(f"Withdrawal {withdrawal.id} approved by {request.user.email}: transfer {transfer_status}")
+        withdrawal = send_withdrawal(pk, "Handwork Expert earnings")
+        logger.info(f"Withdrawal {withdrawal.id} approved by {request.user.email}: now {withdrawal.status}")
         return response.Response(self.get_serializer(withdrawal).data)
 
     @action(detail=True, methods=["post"])
@@ -287,6 +281,38 @@ class AdminWithdrawalViewSet(viewsets.ReadOnlyModelViewSet):
             refund(withdrawal, "REJECTED", reason)
             notify(withdrawal, f"Your withdrawal of ₦{withdrawal.amount:,} wasn't approved, so it's back in your balance: {reason}")
         return response.Response(self.get_serializer(withdrawal).data)
+
+
+def send_withdrawal(pk, reason):
+    """
+    Sends a withdrawal staff have approved (status PROCESSING) through Paystack, outside any transaction.
+    A refusal puts the money back in the wallet. Returns the withdrawal as it ends up.
+    """
+    withdrawal = Withdrawal.objects.get(pk=pk)
+    try:
+        transfer = send_transfer(withdrawal.amount, withdrawal.recipient_code, withdrawal.reference, reason)
+    except PaystackError as error:
+        with transaction.atomic():
+            withdrawal = get_withdrawal_for_update(pk)
+            if withdrawal.status == "PROCESSING":
+                mark_failed(withdrawal, f"Paystack: {error}")
+        logger.warning(f"Transfer for withdrawal {withdrawal.id} failed to start: {error}")
+        return withdrawal
+
+    with transaction.atomic():
+        withdrawal = get_withdrawal_for_update(pk)
+        withdrawal.transfer_code = transfer.get("transfer_code", "")
+        withdrawal.save(update_fields=["transfer_code"])
+        transfer_status = transfer.get("status")
+        if transfer_status == "success" and withdrawal.status == "PROCESSING":
+            mark_paid(withdrawal)
+        elif transfer_status == "failed" and withdrawal.status == "PROCESSING":
+            mark_failed(withdrawal, "The bank didn't accept the transfer.")
+        elif transfer_status == "otp":
+            # Stays PROCESSING: Paystack waits for an OTP, which API transfers can't give
+            withdrawal.note = "Paystack is waiting for an OTP. Turn off OTP for transfers in the Paystack dashboard, then finish it there."
+            withdrawal.save(update_fields=["note"])
+    return withdrawal
 
 
 def get_withdrawal_for_update(pk):

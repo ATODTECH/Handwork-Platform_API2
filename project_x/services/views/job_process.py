@@ -408,7 +408,10 @@ def credit_artisan(booking):
     """
     Adds the artisan's share of a fully paid job to their wallet and records the earning. A referral reward
     can lower our fee for the artisan; a customer's referral discount comes out of our fee, never the artisan's.
+    Advances released earlier are part of the share, so only the rest goes to the wallet now; the earning
+    still records the whole share. Returns what was added to the wallet.
     """
+    from services.advances import advanced_total
     from referrals.rewards import artisan_fee_cut
     gross = to_decimal(booking.agreed_amount or booking.budget)
     fee_rate = PLATFORM_FEE - artisan_fee_cut(booking) / 100
@@ -416,8 +419,10 @@ def credit_artisan(booking):
     platform_fee = gross - net_amount - to_decimal(booking.referral_discount)
     vat = Decimal('0.00')
 
+    credited = net_amount - advanced_total(booking)
+
     artisan = User.objects.select_for_update().get(pk=booking.artisan_id)
-    artisan.wallet_balance = (artisan.wallet_balance + net_amount).quantize(Decimal('0.01'))
+    artisan.wallet_balance = (artisan.wallet_balance + credited).quantize(Decimal('0.01'))
     artisan.save(update_fields=['wallet_balance'])
     Transaction.objects.create(
         artisan=artisan,
@@ -429,20 +434,25 @@ def credit_artisan(booking):
         transaction_type='EARNING'
     )
     booking.released_at = timezone.now()
-    return net_amount
+    return credited
 
 
 def release_booking(booking, *, automatic=False, client_message=None):
     """Pays the artisan for a job the customer confirmed (or didn't dispute in time). Call inside a transaction."""
     from referrals.rewards import reward_referrers
+    from services.advances import cancel_open_advances
+    cancel_open_advances(booking, "The job was paid out in full.")
     net_amount = credit_artisan(booking)
     booking.status = "Released"
     booking.save()
     # A first paid-out job earns whoever referred the customer or the artisan a reward
     reward_referrers(booking)
+    from services.advances import advanced_total
+    advanced = advanced_total(booking)
     Notification.objects.create(
         recipient=booking.artisan,
-        message=f"₦{net_amount:,} for your job with {booking.client.first_name} has been added to your earnings.",
+        message=f"₦{net_amount:,} for your job with {booking.client.first_name} has been added to your earnings"
+                + (f" (the rest after your ₦{advanced:,} advance)." if advanced else "."),
         notification_type="PAYMENT"
     )
     if client_message is None:
@@ -641,6 +651,9 @@ def report_problem(request, pk):
         booking.disputed_at = timezone.now()
         booking.dispute_reason = serializer.validated_data["reason"]
         booking.save()
+        # Nothing more is advanced while staff look into it
+        from services.advances import cancel_open_advances
+        cancel_open_advances(booking, "The customer reported a problem.")
         Notification.objects.create(
             recipient=booking.client,
             message="Thanks for letting us know. We're holding your payment and our team will contact you shortly.",

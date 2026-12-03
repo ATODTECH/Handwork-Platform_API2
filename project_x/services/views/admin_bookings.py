@@ -3,6 +3,7 @@ Staff view of every booking, and settling problems customers report. A reported 
 the payment until staff either pay the artisan (Released) or refund the customer through Paystack (Refunded).
 """
 import logging
+from decimal import Decimal
 
 from django.db import transaction
 from django.db.models import Count, Q
@@ -17,7 +18,9 @@ from chat.serializers import MessageSerializer
 from main.models import Notification
 from main.permissions import IsStaffAdmin
 from main.paystack import PaystackError, refund_charge
-from services.models.job_models import BookArtisan
+from main.models import User
+from services.advances import advanced_total, amount_paid
+from services.models.job_models import BookArtisan, Transaction
 from services.serializers.job_serializers import AdminBookingSerializer, ResolveDisputeSerializer
 from services.views.job_process import release_booking
 
@@ -46,7 +49,7 @@ class AdminBookingViewSet(viewsets.ReadOnlyModelViewSet):
 
     def get_queryset(self):
         queryset = (BookArtisan.objects.select_related("client", "artisan", "resolved_by")
-                    .prefetch_related("services").order_by("-created_at"))
+                    .prefetch_related("services", "advance_requests__withdrawal").order_by("-created_at"))
         status_filter = BOOKING_FILTERS.get(self.request.query_params.get("status", ""))
         return queryset.filter(status_filter) if status_filter is not None else queryset
 
@@ -68,6 +71,7 @@ class AdminBookingViewSet(viewsets.ReadOnlyModelViewSet):
         serializer = ResolveDisputeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         outcome, note = serializer.validated_data["outcome"], serializer.validated_data["note"]
+        recover_advance = serializer.validated_data["recover_advance"]
 
         with transaction.atomic():
             booking = (BookArtisan.objects.select_for_update(of=("self",)).select_related("client", "artisan")
@@ -83,10 +87,29 @@ class AdminBookingViewSet(viewsets.ReadOnlyModelViewSet):
                         {"detail": "We don't have this payment's Paystack reference. Refund it in the Paystack dashboard."},
                         status=status.HTTP_400_BAD_REQUEST
                     )
+                # Advances already released went to the artisan, so only the rest is refunded, unless staff take
+                # them back from the artisan's wallet first
+                paid, advanced = amount_paid(booking), advanced_total(booking)
+                artisan = None
+                if advanced and recover_advance:
+                    artisan = User.objects.select_for_update().get(pk=booking.artisan_id)
+                    if artisan.wallet_balance < advanced:
+                        return response.Response({"detail": (
+                            f"Only ₦{artisan.wallet_balance:,} of the ₦{advanced:,} advance is in the artisan's wallet. "
+                            f"Refund without taking it back, or recover it from them another way."
+                        )}, status=status.HTTP_400_BAD_REQUEST)
+                refund_amount = paid if (artisan or not advanced) else paid - advanced
                 try:
-                    refund_charge(booking.payment_reference)
+                    refund_charge(booking.payment_reference, None if refund_amount == paid else refund_amount)
                 except PaystackError as error:
                     return response.Response({"detail": f"Paystack: {error}"}, status=status.HTTP_400_BAD_REQUEST)
+                if artisan is not None:
+                    artisan.wallet_balance = (artisan.wallet_balance - advanced).quantize(Decimal('0.01'))
+                    artisan.save(update_fields=["wallet_balance"])
+                    Transaction.objects.create(
+                        artisan=artisan, booking=booking, gross_amount=advanced, platform_fee=Decimal('0'),
+                        vat=Decimal('0'), net_amount=advanced, transaction_type='ADVANCE_BACK',
+                    )
 
             booking.resolved_at = timezone.now()
             booking.resolved_by = request.user
@@ -101,16 +124,18 @@ class AdminBookingViewSet(viewsets.ReadOnlyModelViewSet):
                 # A referral discount spent on it can be used again
                 from referrals.rewards import return_customer_discount
                 return_customer_discount(booking)
+                kept = f" The ₦{advanced:,} advance already paid to the artisan isn't included." if refund_amount < paid else ""
                 Notification.objects.create(
                     recipient=booking.client,
-                    message=f"We've refunded ₦{booking.agreed_amount:,} for the problem you reported. "
-                            f"It can take a few days to reach your account. {note}",
+                    message=f"We've refunded ₦{refund_amount:,} for the problem you reported. "
+                            f"It can take a few days to reach your account.{kept} {note}",
                     notification_type="PAYMENT"
                 )
                 if booking.artisan:
+                    taken = f" We've taken back the ₦{advanced:,} advance from your balance." if artisan is not None else ""
                     Notification.objects.create(
                         recipient=booking.artisan,
-                        message=f"We refunded {booking.client.first_name} for the job you were booked for. {note}",
+                        message=f"We refunded {booking.client.first_name} for the job you were booked for.{taken} {note}",
                         notification_type="BOOKING"
                     )
         logger.info(f"Problem on booking {booking.id} resolved by {request.user.email}: {outcome}")
