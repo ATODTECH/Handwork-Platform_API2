@@ -90,7 +90,7 @@ class AttachmentSerializer(serializers.ModelSerializer):
 
 class JobRequestSerializer(serializers.ModelSerializer):
     """The customer's own request: what they write, and everything about it they may see"""
-    services = serializers.PrimaryKeyRelatedField(queryset=Services.objects.all(), many=True)
+    services = serializers.PrimaryKeyRelatedField(queryset=Services.objects.all(), many=True, required=False)
     reference = serializers.CharField(read_only=True)
     stage = serializers.SerializerMethodField()
     offer_count = serializers.SerializerMethodField()
@@ -99,9 +99,9 @@ class JobRequestSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = JobRequest
-        fields = ("id", "reference", "title", "category", "services", "description", "details", "fulfilment",
-                  "state", "city", "address", "budget_min", "budget_max", "budget_flexible", "deadline", "urgency",
-                  "visibility", "target_provider", "status", "stage", "offer_count", "attachments",
+        fields = ("id", "reference", "title", "category", "services", "custom_service", "description", "details",
+                  "fulfilment", "state", "city", "address", "budget_min", "budget_max", "budget_flexible", "deadline",
+                  "urgency", "visibility", "target_provider", "status", "stage", "offer_count", "attachments",
                   "published_at", "expires_at", "closed_at", "close_reason", "accepted_offer", "booking_id",
                   "created_at", "updated_at")
         read_only_fields = ("status", "published_at", "expires_at", "closed_at", "close_reason", "accepted_offer",
@@ -128,13 +128,20 @@ class JobRequestSerializer(serializers.ModelSerializer):
         return description
 
     def validate_services(self, services):
-        if not services:
-            raise serializers.ValidationError("Choose at least one service.")
+        typed = self.initial_data.get("custom_service", self.instance.custom_service if self.instance else "")
+        if not services and not str(typed or "").strip():
+            raise serializers.ValidationError("Choose a service, or tell us the one you need.")
         kept = set(self.instance.services.values_list("id", flat=True)) if self.instance else set()
         hidden = [service.name for service in services if not service.active and service.id not in kept]
         if hidden:
             raise serializers.ValidationError(f"{', '.join(hidden)} isn't available.")
         return services
+
+    def validate_custom_service(self, name):
+        name = " ".join(name.split())
+        if name and len(name) < 3:
+            raise serializers.ValidationError("Name the service in at least 3 characters.")
+        return name
 
     def validate_details(self, details):
         if not isinstance(details, dict):
@@ -175,6 +182,18 @@ class JobRequestSerializer(serializers.ModelSerializer):
                 if field in attrs and attrs[field] != getattr(instance, field):
                     raise serializers.ValidationError({field: "This can't be changed once the request is published."})
 
+        services = attrs["services"] if "services" in attrs else (list(instance.services.all()) if instance else [])
+        custom = value("custom_service") or ""
+        if custom:
+            # They typed a service we do list: use it
+            listed = Services.objects.filter(name__iexact=custom, active=True).first()
+            if listed:
+                services = [*services, listed] if listed not in services else services
+                attrs["services"], attrs["custom_service"] = services, ""
+                custom = ""
+        if not services and not custom:
+            raise serializers.ValidationError({"services": "Choose a service, or tell us the one you need."})
+
         visibility, target = value("visibility") or "PUBLIC", value("target_provider")
         if visibility == "PRIVATE" and target is None:
             raise serializers.ValidationError({"target_provider": "Choose the provider to send this request to."})
@@ -186,8 +205,8 @@ class JobRequestSerializer(serializers.ModelSerializer):
 def publish_errors(job_request):
     """What's still missing before a request can be published"""
     errors = {}
-    if not job_request.services.exists():
-        errors["services"] = "Choose at least one service."
+    if not job_request.custom_service and not job_request.services.exists():
+        errors["services"] = "Choose a service, or tell us the one you need."
     if job_request.fulfilment in ("ON_SITE", "DELIVERY"):
         if not job_request.state:
             errors["state"] = "Choose the state."
@@ -310,9 +329,9 @@ class ProviderRequestSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = JobRequest
-        fields = ("id", "reference", "title", "category", "services", "description", "details", "fulfilment",
-                  "state", "city", "address", "budget_min", "budget_max", "budget_flexible", "deadline", "urgency",
-                  "private", "customer", "attachments", "stage", "offer_count", "my_offer", "saved",
+        fields = ("id", "reference", "title", "category", "services", "custom_service", "description", "details",
+                  "fulfilment", "state", "city", "address", "budget_min", "budget_max", "budget_flexible", "deadline",
+                  "urgency", "private", "customer", "attachments", "stage", "offer_count", "my_offer", "saved",
                   "published_at", "expires_at")
         read_only_fields = fields
 

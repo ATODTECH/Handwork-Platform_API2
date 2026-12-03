@@ -5,7 +5,8 @@ breaks the rules, and withdrawing an offer. Once a request has a booking, the Bo
 import logging
 
 from django.db import transaction
-from django.db.models import Count, Prefetch, Q
+from django.db.models import Count, Max, Prefetch, Q
+from django.db.models.functions import Lower
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import mixins, status, viewsets
@@ -15,10 +16,12 @@ from rest_framework.response import Response
 
 from main.models import Notification
 from services.models.marketplace_models import JobRequest, Offer
+from services.models.services_models import Services
 from services.serializers.admin_marketplace_serializers import (
-    AdminOfferSerializer, AdminRequestDetailSerializer, AdminRequestSerializer, StaffActionSerializer,
+    AdminOfferSerializer, AdminRequestDetailSerializer, AdminRequestSerializer, AssignServiceSerializer,
+    StaffActionSerializer,
 )
-from services.views.marketplace import with_offer_counts
+from services.views.marketplace import matching_providers, with_offer_counts
 
 logger = logging.getLogger("services")
 
@@ -29,6 +32,8 @@ REQUEST_FILTERS = {
     "booked": Q(status="ACCEPTED"),
     "closed": Q(status="CLOSED"),
     "draft": Q(status="DRAFT"),
+    # For a service we don't list yet, still to be moved onto a real one
+    "unlisted": ~Q(custom_service="") & Q(status__in=("DRAFT", "OPEN")),
 }
 
 
@@ -70,18 +75,22 @@ def staff_withdraw_offer(offer):
 
 
 class AdminRequestViewSet(viewsets.ReadOnlyModelViewSet):
-    """Every request (?status=open|booked|closed|draft, ?search=), `counts`, and `close`"""
+    """
+    Every request (?status=open|booked|closed|draft|unlisted, ?search=), `counts`, `close`, the unlisted
+    services customers asked for (`unlisted`), and `assign_service` to move such requests onto a real one
+    """
     permission_classes = [IsAdminUser]
 
     def get_serializer_class(self):
-        return AdminRequestDetailSerializer if self.action in ("retrieve", "close") else AdminRequestSerializer
+        return (AdminRequestDetailSerializer if self.action in ("retrieve", "close", "assign_service")
+                else AdminRequestSerializer)
 
     def get_queryset(self):
         queryset = with_offer_counts(
             JobRequest.objects.select_related("customer", "target_provider", "category", "booking")
             .prefetch_related("services")
         )
-        if self.action in ("retrieve", "close"):
+        if self.action in ("retrieve", "close", "assign_service"):
             queryset = queryset.prefetch_related(
                 "attachments",
                 Prefetch("offers", queryset=Offer.objects.select_related("provider").prefetch_related("revisions")),
@@ -91,7 +100,8 @@ class AdminRequestViewSet(viewsets.ReadOnlyModelViewSet):
             queryset = queryset.filter(status_filter)
         search = self.request.query_params.get("search", "").strip()
         if search:
-            matches = (Q(title__icontains=search) | Q(customer__first_name__icontains=search)
+            matches = (Q(title__icontains=search) | Q(custom_service__icontains=search)
+                       | Q(customer__first_name__icontains=search)
                        | Q(customer__last_name__icontains=search) | Q(customer__email__icontains=search))
             digits = search.upper().removeprefix("REQ-").lstrip("0")
             if digits.isdigit():
@@ -104,6 +114,63 @@ class AdminRequestViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(JobRequest.objects.aggregate(
             all=Count("pk"), **{name: Count("pk", filter=condition) for name, condition in REQUEST_FILTERS.items()}
         ))
+
+    @action(detail=False, methods=["get"])
+    def unlisted(self, request):
+        """What customers typed for services we don't list, most asked for first: the services to add next"""
+        rows = (JobRequest.objects.filter(REQUEST_FILTERS["unlisted"])
+                .annotate(key=Lower("custom_service"))
+                .values("key", "category_id", "category__name")
+                .annotate(count=Count("pk"), name=Max("custom_service"), latest=Max("created_at"))
+                .order_by("-count", "-latest"))
+        return Response([{
+            "name": row["name"], "category_id": row["category_id"], "category": row["category__name"],
+            "count": row["count"], "latest": row["latest"],
+        } for row in rows])
+
+    @action(detail=True, methods=["post"], url_path="assign-service")
+    def assign_service(self, request, pk=None):
+        serializer = AssignServiceSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        with transaction.atomic():
+            job_request = get_object_or_404(JobRequest.objects.select_for_update(of=("self",)), pk=pk)
+            if not job_request.custom_service:
+                return Response({"detail": "This request is already for a service we list."},
+                                status=status.HTTP_400_BAD_REQUEST)
+            if job_request.status not in ("DRAFT", "OPEN"):
+                return Response({"detail": "Only a draft or open request can be moved."},
+                                status=status.HTTP_400_BAD_REQUEST)
+            typed = job_request.custom_service
+            service = data.get("service")
+            if service is None:
+                service = Services.objects.create(name=data["new_service"], description=data.get("description") or typed)
+            category = data.get("category") or job_request.category
+            if category is not None:
+                category.service.add(service)
+
+            requests = JobRequest.objects.select_for_update(of=("self",)).filter(pk=job_request.pk)
+            if data["same_name"]:
+                requests = JobRequest.objects.select_for_update(of=("self",)).filter(
+                    REQUEST_FILTERS["unlisted"], custom_service__iexact=typed)
+            moved = list(requests.select_related("customer"))
+            for item in moved:
+                item.services.add(service)
+                item.custom_service = ""
+                if item.category_id is None and category is not None:
+                    item.category = category
+                item.save(update_fields=["custom_service", "category", "updated_at"])
+
+        for item in moved:
+            if item.status == "OPEN":
+                notify(item.customer, f"We've listed \"{service.name}\" as a service, so providers who offer it can "
+                                      f"now find your request \"{item.title}\".")
+                for provider in matching_providers(item):
+                    if not item.offers.filter(provider=provider).exists():
+                        notify(provider, f"New request near you: \"{item.title}\". Send an offer if you can do it.")
+        logger.info(f"{len(moved)} request(s) for \"{typed}\" moved to service {service.id} by {request.user.email}")
+        return Response({"moved": len(moved), "service": {"id": service.id, "name": service.name},
+                         "request": self.get_serializer(self.get_queryset().get(pk=job_request.pk)).data})
 
     @action(detail=True, methods=["post"])
     def close(self, request, pk=None):

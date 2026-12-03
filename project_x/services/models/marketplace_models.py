@@ -47,7 +47,11 @@ class JobRequest(models.Model):
     customer = models.ForeignKey(User, on_delete=models.PROTECT, related_name="job_requests",
                                  limit_choices_to={"role": "USER"})
     category = models.ForeignKey(Category, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
-    services = models.ManyToManyField(Services, related_name="job_requests")
+    services = models.ManyToManyField(Services, related_name="job_requests", blank=True)
+    # A service we don't list yet, typed by the customer ("Pool cleaning"). With a category, it goes to providers
+    # who offer anything in that category; without one ("Not listed"), to every approved provider. Staff can
+    # later move it onto a real service (see AdminRequestViewSet.assign_service).
+    custom_service = models.CharField(max_length=80, blank=True, default="")
     title = models.CharField(max_length=120)
     description = models.TextField()
     # Category-specific details: quantity, materials, dimensions, size, vehicle make and year...
@@ -96,6 +100,14 @@ class JobRequest(models.Model):
     @property
     def is_expired(self):
         return self.status == "OPEN" and self.expires_at is not None and self.expires_at <= timezone.now()
+
+    @property
+    def is_unlisted(self):
+        return bool(self.custom_service)
+
+    def service_names(self):
+        names = [service.name for service in self.services.all()]
+        return names + ([self.custom_service] if self.custom_service else [])
 
     @property
     def takes_offers(self):

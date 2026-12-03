@@ -30,6 +30,8 @@ class BookArtisan(models.Model):
     client = models.ForeignKey(User, on_delete=models.DO_NOTHING, limit_choices_to={'role': 'USER'},related_name='job_owner')
     artisan = models.ForeignKey(User, on_delete=models.DO_NOTHING, limit_choices_to={'role': 'ARTISAN'}, null=True)
     services = models.ManyToManyField(Services, related_name="booked_service")
+    # From a request for a service we don't list yet ("Pool cleaning"); shown in place of the services
+    custom_service = models.CharField(max_length=80, blank=True, default="")
     description = models.TextField()
     budget = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
     agreed_amount = models.DecimalField(
@@ -74,6 +76,11 @@ class BookArtisan(models.Model):
 
     def __str__(self):
         return self.status
+
+    def service_names(self):
+        """What the job is for: its services, or the unlisted service the customer typed"""
+        names = [service.name for service in self.services.all()]
+        return names or ([self.custom_service] if self.custom_service else [])
     
     DEPOSIT_PERCENTAGE = Decimal('70')
 

@@ -429,7 +429,7 @@ class RatingSerializers(serializers.ModelSerializer):
 
     def get_services(self, rating):
         booking = rating.booking
-        return [service.name for service in booking.services.all()] if booking else []
+        return booking.service_names() if booking else []
 
     def validate_message(self, message):
         message = message.strip()

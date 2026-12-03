@@ -3,6 +3,7 @@ from rest_framework import serializers
 from main.models import Report
 from main.serializers.report_serializers import person
 from services.models.marketplace_models import JobRequest, Offer
+from services.models.services_models import Category, Services
 from services.serializers.marketplace_serializers import AttachmentSerializer, live_offer_count, request_stage
 
 
@@ -52,7 +53,7 @@ class AdminRequestSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = JobRequest
-        fields = ("id", "reference", "title", "category", "services", "customer", "fulfilment", "state", "city",
+        fields = ("id", "reference", "title", "category", "category_id", "services", "custom_service", "customer", "fulfilment", "state", "city",
                   "budget_min", "budget_max", "budget_flexible", "deadline", "urgency", "visibility",
                   "target_provider", "status", "stage", "offer_count", "open_reports", "booking_id",
                   "published_at", "expires_at", "closed_at", "close_reason", "created_at", "updated_at")
@@ -88,6 +89,31 @@ class AdminRequestDetailSerializer(AdminRequestSerializer):
     class Meta(AdminRequestSerializer.Meta):
         fields = AdminRequestSerializer.Meta.fields + ("description", "details", "address", "attachments", "offers")
         read_only_fields = fields
+
+
+class AssignServiceSerializer(serializers.Serializer):
+    """
+    Move a request for an unlisted service onto a real one: an existing service, or a new one staff name here.
+    With same_name, every open or draft request that typed the same name moves too.
+    """
+    service = serializers.PrimaryKeyRelatedField(queryset=Services.objects.all(), required=False, allow_null=True)
+    new_service = serializers.CharField(max_length=80, trim_whitespace=True, required=False, allow_blank=True)
+    description = serializers.CharField(max_length=1000, trim_whitespace=True, required=False, allow_blank=True)
+    category = serializers.PrimaryKeyRelatedField(queryset=Category.objects.all(), required=False, allow_null=True)
+    same_name = serializers.BooleanField(required=False, default=True)
+
+    def validate_new_service(self, name):
+        name = " ".join(name.split())
+        if name and len(name) < 3:
+            raise serializers.ValidationError("Name the service in at least 3 characters.")
+        if name and Services.objects.filter(name__iexact=name).exists():
+            raise serializers.ValidationError("We already have a service with this name. Choose it instead.")
+        return name
+
+    def validate(self, attrs):
+        if bool(attrs.get("service")) == bool(attrs.get("new_service")):
+            raise serializers.ValidationError({"service": "Choose a service, or name a new one."})
+        return attrs
 
 
 class StaffActionSerializer(serializers.Serializer):

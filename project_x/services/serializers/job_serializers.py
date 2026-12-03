@@ -54,7 +54,7 @@ class ArtisanBookingSerializers(serializers.ModelSerializer):
                                       "latitude": instance.artisan.latitude, 
                                       "address": instance.artisan.address}
         representation['client'] = f"{instance.client.first_name} {instance.client.last_name}"
-        representation['services'] = [service.name for service in instance.services.all()]
+        representation['services'] = instance.service_names()
         representation['rating'] = self.get_artisan_rating(instance.artisan)
         representation['contact'] = self.get_contact(instance)
         # Set when the booking came from an accepted offer on a request
@@ -213,7 +213,7 @@ class AdminAdvanceSerializer(serializers.ModelSerializer):
         return {
             "id": booking.id,
             "status": booking.status,
-            "services": [service.name for service in booking.services.all()],
+            "services": booking.service_names(),
             "scheduled_date": booking.scheduled_date,
             "agreed_amount": str(booking.agreed_amount) if booking.agreed_amount else None,
             "paid": str(amount_paid(booking)),
@@ -272,7 +272,7 @@ class AdminBookingSerializer(serializers.ModelSerializer):
         return self.person(booking.artisan)
 
     def get_services(self, booking):
-        return [service.name for service in booking.services.all()]
+        return booking.service_names()
 
     def get_resolved_by(self, booking):
         reviewer = booking.resolved_by
