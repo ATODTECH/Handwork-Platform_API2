@@ -9,7 +9,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAdminUser
 
 from main.models import Report, User
-from services.models.job_models import BookArtisan, Transaction, Withdrawal
+from services.models.job_models import AdvanceRequest, BookArtisan, Transaction, Withdrawal
 
 LIST_LIMIT = 5
 RECENT_USERS_LIMIT = 8
@@ -66,8 +66,16 @@ def admin_overview(request):
             "total": earnings.aggregate(value=Sum("platform_fee"))["value"] or Decimal("0"),
         },
         "held": {
-            "amount": held.aggregate(value=Sum("agreed_amount"))["value"] or Decimal("0"),
+            # Less advances already released to artisans on those jobs
+            "amount": (held.aggregate(value=Sum("agreed_amount"))["value"] or Decimal("0")) - (
+                AdvanceRequest.objects.filter(status="RELEASED", booking__in=held).aggregate(value=Sum("amount"))["value"]
+                or Decimal("0")),
             "bookings": held.count(),
+        },
+        # Advance requests customers confirmed, waiting for an admin to release them
+        "advances": {
+            "awaiting": AdvanceRequest.objects.filter(status="APPROVED").count(),
+            "awaiting_amount": AdvanceRequest.objects.filter(status="APPROVED").aggregate(value=Sum("amount"))["value"] or Decimal("0"),
         },
         "customers": {
             "total": customers.count(),

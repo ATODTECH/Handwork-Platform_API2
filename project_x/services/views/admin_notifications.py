@@ -1,6 +1,7 @@
 """
 What staff need to know about, built from what's already recorded (no notification table): artisans waiting
-for review, problems customers report and how they were settled, withdrawals, failed payouts and reports.
+for review, problems customers report and how they were settled, advance requests, withdrawals, failed payouts
+and reports.
 Anything still waiting on staff is always listed, however old; the rest covers the last `days` days.
 """
 from datetime import timedelta
@@ -12,7 +13,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAdminUser
 
 from main.models import Report, User
-from services.models.job_models import BookArtisan, Withdrawal
+from services.models.job_models import AdvanceRequest, BookArtisan, Withdrawal
 from support.models import SupportTicket
 
 DEFAULT_DAYS = 30
@@ -79,6 +80,21 @@ def withdrawal_items(since):
                            False, "payouts", withdrawal.pk)
 
 
+def advance_items(since):
+    """Advance requests customers confirmed (waiting for an admin), and recent ones"""
+    advances = (AdvanceRequest.objects.select_related("artisan", "booking__client")
+                .filter(Q(status="APPROVED") | Q(created_at__gte=since)))
+    for advance in advances:
+        waiting = advance.status == "APPROVED"
+        if waiting or advance.status == "PENDING":
+            at = advance.customer_responded_at or advance.created_at
+            detail = ("The customer confirmed it. Release it or reject it." if waiting
+                      else "Waiting for the customer to confirm it.") + f" For: {advance.reason[:150]}"
+            yield item("ADVANCE_REQUESTED", advance.pk, at,
+                       f"{full_name(advance.artisan)} asked for a {naira(advance.amount)} advance on booking #{advance.booking_id}",
+                       detail, waiting, "advances", advance.pk)
+
+
 def report_items(since):
     reports = Report.objects.select_related("reporter", "reported_user").filter(Q(status="OPEN") | Q(created_at__gte=since))
     for report in reports:
@@ -110,7 +126,7 @@ def admin_notifications(request):
     days = max(1, min(MAX_DAYS, days))
     since = timezone.now() - timedelta(days=days)
 
-    items = [*artisan_items(since), *booking_items(since), *withdrawal_items(since), *report_items(since),
+    items = [*artisan_items(since), *booking_items(since), *withdrawal_items(since), *advance_items(since), *report_items(since),
              *support_items(since)]
     # Waiting on staff first, then newest
     items.sort(key=lambda entry: entry["at"], reverse=True)
