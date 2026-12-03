@@ -102,7 +102,7 @@ def conversations(request):
         "booking_id": booking.id,
         "request_id": None,
         "status": booking.status,
-        "services": [service.name for service in booking.services.all()],
+        "services": booking.service_names(),
         "scheduled_date": booking.scheduled_date,
         "created_at": booking.created_at,
         "with": person(booking.artisan if booking.client_id == user.pk else booking.client),
@@ -163,7 +163,7 @@ def request_conversations(user):
             "request_title": job_request.title,
             "provider_id": str(provider.pk),
             "status": request_stage(job_request),
-            "services": [service.name for service in job_request.services.all()],
+            "services": job_request.service_names(),
             "scheduled_date": job_request.deadline,
             "created_at": job_request.created_at,
             "with": person(provider) if job_request.customer_id == user.pk else {

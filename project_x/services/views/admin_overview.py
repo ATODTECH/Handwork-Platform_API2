@@ -117,7 +117,7 @@ def admin_overview(request):
             "id": booking.id,
             "customer": full_name(booking.client),
             "artisan": full_name(booking.artisan) if booking.artisan else None,
-            "services": [service.name for service in booking.services.all()],
+            "services": booking.service_names(),
             "amount": booking.agreed_amount or booking.budget,
             "status": booking.status,
             "created_at": booking.created_at,

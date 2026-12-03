@@ -25,6 +25,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from main.models import Notification, Skill, User
 from services.models.job_models import BookArtisan
 from services.models.marketplace_models import JobRequest, Offer, OfferRevision, RequestAttachment, SavedRequest
+from services.models.services_models import Category
 from services.serializers.marketplace_serializers import (
     LIVE_OFFER_STATUSES, AcceptOfferSerializer, AttachmentSerializer, AttachmentUploadSerializer,
     CloseRequestSerializer, CustomerOfferSerializer, JobRequestSerializer, OfferSerializer, ProviderOfferSerializer,
@@ -76,14 +77,43 @@ def offered_service_ids(provider):
     return set(Skill.objects.filter(artisan=provider).values_list("services", flat=True)) - {None}
 
 
+def offered_category_ids(provider):
+    """Categories holding a service the provider offers"""
+    return set(Category.objects.filter(service__in=offered_service_ids(provider)).values_list("id", flat=True))
+
+
+def reachable_requests(provider, include_unlisted=True):
+    """
+    Requests a provider can offer on: those for a service they offer, those for an unlisted service in a
+    category they work in, and (unless left out) those whose service and category we don't list at all
+    """
+    unlisted = ~Q(custom_service="")
+    reach = (Q(services__in=offered_service_ids(provider))
+             | (unlisted & Q(category_id__in=offered_category_ids(provider))))
+    if include_unlisted:
+        reach |= unlisted & Q(category__isnull=True)
+    return reach
+
+
+def can_offer_on(provider, job_request):
+    if set(job_request.services.values_list("id", flat=True)) & offered_service_ids(provider):
+        return True
+    if job_request.custom_service:
+        return job_request.category_id is None or job_request.category_id in offered_category_ids(provider)
+    return False
+
+
 def matching_providers(job_request):
-    """Approved providers who offer one of the request's services, near it when the job is on site"""
+    """Approved providers who can offer on the request, near it when the job is on site"""
     if job_request.visibility == "PRIVATE":
         provider = job_request.target_provider
         return [provider] if provider and is_active_provider(provider) else []
+    reach = Q(skill__services__in=job_request.services.all())
+    if job_request.custom_service:
+        reach |= (Q(skill__services__service_categories=job_request.category) if job_request.category_id
+                  else Q(skill__isnull=False))
     providers = User.objects.filter(
-        role="ARTISAN", is_active=True, verification_status="APPROVED",
-        skill__services__in=job_request.services.all(),
+        reach, role="ARTISAN", is_active=True, verification_status="APPROVED",
     ).distinct()
     if job_request.fulfilment == "ON_SITE" and job_request.state:
         providers = providers.filter(state__iexact=job_request.state)
@@ -354,9 +384,10 @@ class JobRequestViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=["get"])
     def feed(self, request):
         """
-        Open requests a provider can offer on: those for a service they offer (or every one with ?all=true),
-        plus any sent to them privately. Filters: category, service, state, budget (their lowest acceptable),
-        deadline_before, search, saved=true.
+        Open requests a provider can offer on: those for a service they offer or an unlisted one in a category
+        they work in (or every one with ?all=true), plus any sent to them privately. ?other=true lists only
+        requests for services we don't list, including those with no category. Filters: category, service,
+        state, budget (their lowest acceptable), deadline_before, search, saved=true.
         """
         user = request.user
         require_provider(user)
@@ -366,8 +397,10 @@ class JobRequestViewSet(viewsets.ModelViewSet):
 
         if params.get("saved") == "true":
             queryset = queryset.filter(is_saved=True)
+        elif params.get("other") == "true":
+            queryset = queryset.exclude(custom_service="").filter(reachable_requests(user) | Q(target_provider=user))
         elif params.get("all") != "true":
-            queryset = queryset.filter(Q(services__in=offered_service_ids(user)) | Q(target_provider=user))
+            queryset = queryset.filter(reachable_requests(user, include_unlisted=False) | Q(target_provider=user))
         # Someone else's private request never shows
         queryset = queryset.filter(Q(visibility="PUBLIC") | Q(target_provider=user))
 
@@ -386,7 +419,8 @@ class JobRequestViewSet(viewsets.ModelViewSet):
             queryset = queryset.filter(deadline__lte=params["deadline_before"])
         if params.get("search"):
             term = params["search"].strip()
-            queryset = queryset.filter(Q(title__icontains=term) | Q(description__icontains=term))
+            queryset = queryset.filter(Q(title__icontains=term) | Q(description__icontains=term)
+                                       | Q(custom_service__icontains=term))
 
         queryset = queryset.distinct().order_by("-published_at")
         return Response(ProviderRequestSerializer(queryset, many=True, context={"request": request}).data)
@@ -443,11 +477,10 @@ class OfferViewSet(viewsets.ModelViewSet):
             if not job_request.takes_offers:
                 return Response({"request": ["This request isn't taking offers any more."]},
                                 status=status.HTTP_400_BAD_REQUEST)
-            if job_request.visibility == "PUBLIC":
-                if not set(job_request.services.values_list("id", flat=True)) & offered_service_ids(provider):
-                    return Response({"request": ["This request is for a service you don't offer. "
-                                                 "Add it to your services first."]},
-                                    status=status.HTTP_400_BAD_REQUEST)
+            if job_request.visibility == "PUBLIC" and not can_offer_on(provider, job_request):
+                return Response({"request": ["This request is for a service you don't offer. "
+                                             "Add it to your services first."]},
+                                status=status.HTTP_400_BAD_REQUEST)
 
             offer = Offer.objects.filter(request=job_request, provider=provider).first()
             if offer and offer.status in ("SUBMITTED", "ACCEPTED"):
@@ -579,6 +612,7 @@ class OfferViewSet(viewsets.ModelViewSet):
                 budget=job_request.budget_max or job_request.budget_min or offer.price,
                 agreed_amount=offer.price,
                 address=address,
+                custom_service=job_request.custom_service,
                 scheduled_date=agreement["scheduled_date"],
                 scheduled_time=agreement["scheduled_time"],
                 status="Accepted",

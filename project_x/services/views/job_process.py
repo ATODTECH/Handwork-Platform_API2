@@ -901,7 +901,7 @@ class ArtisanPaymentsView(APIView):
                         "name": job.client.get_full_name() or job.client.email,
                         "photo": client_photo
                     },
-                    "service": ", ".join(s.name for s in job.services.all()),
+                    "service": ", ".join(job.service_names()),
                     "location": job.address or "N/A",
                     "date": job.released_at.strftime("%d/%m/%Y") if job.released_at else "N/A",
                     "amount": self.calculate_net(job.agreed_amount or job.budget),
@@ -928,7 +928,7 @@ class ArtisanPaymentsView(APIView):
                         "name": job.client.get_full_name() or job.client.email,
                         "photo": client_photo
                     },
-                    "service": ", ".join(s.name for s in job.services.all()),
+                    "service": ", ".join(job.service_names()),
                     "location": job.address or "N/A",
                     "date": job.scheduled_date.strftime("%d/%m/%Y") if job.scheduled_date else "N/A",
                     # Old deposit bookings still owe the balance; new ones are paid and await confirmation
@@ -1759,7 +1759,7 @@ class ArtisanEarningsFilterView(APIView):
 #                         "name": job.client.get_full_name() or job.client.email,
 #                         "photo": client_photo
 #                     },
-#                     "service": ", ".join(s.name for s in job.services.all()),
+#                     "service": ", ".join(job.service_names()),
 #                     "location": job.address or "N/A",
 #                     "date": job.fully_paid_at.strftime("%d/%m/%Y") if job.fully_paid_at else "N/A",
 #                     "amount": amount,
@@ -1791,7 +1791,7 @@ class ArtisanEarningsFilterView(APIView):
 #                         "name": job.client.get_full_name() or job.client.email,
 #                         "photo": client_photo
 #                     },
-#                     "service": ", ".join(s.name for s in job.services.all()),
+#                     "service": ", ".join(job.service_names()),
 #                     "location": job.address or "N/A",
 #                     "date": job.scheduled_date.strftime("%d/%m/%Y") if job.scheduled_date else "N/A",
 #                     "amount": float(job.balance_amount) if job.balance_amount else 0.00,

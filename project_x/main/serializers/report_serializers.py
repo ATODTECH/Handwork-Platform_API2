@@ -105,7 +105,7 @@ class AdminReportSerializer(serializers.ModelSerializer):
             booking = report.booking
             return {"id": booking.id, "status": booking.status,
                     "agreed_amount": str(booking.agreed_amount) if booking.agreed_amount else None,
-                    "services": [service.name for service in booking.services.all()]}
+                    "services": booking.service_names()}
         if report.target_type == "REVIEW" and report.review:
             review = report.review
             return {"id": review.id, "star": review.star, "message": review.message,
