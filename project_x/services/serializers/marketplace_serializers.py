@@ -5,7 +5,7 @@ from main.models import Skill, User
 from main.serializers.auth_serializers import review_summary
 from services.models.job_models import BookArtisan
 from services.models.marketplace_models import JobRequest, Offer, RequestAttachment
-from services.models.services_models import Services
+from services.models.services_models import Category, Services
 
 # Offers that still count: the customer can accept a submitted one, and an accepted one is the deal
 LIVE_OFFER_STATUSES = ("SUBMITTED", "ACCEPTED")
@@ -26,6 +26,32 @@ BOOKING_STAGES = {
 
 MAX_DETAILS = 20
 MAX_DETAIL_LENGTH = 500
+
+
+def offered_service_ids(provider):
+    return set(Skill.objects.filter(artisan=provider).values_list("services", flat=True)) - {None}
+
+
+def offered_category_ids(provider, service_ids=None):
+    """Categories holding a service the provider offers"""
+    service_ids = offered_service_ids(provider) if service_ids is None else service_ids
+    return set(Category.objects.filter(service__in=service_ids).values_list("id", flat=True))
+
+
+def can_offer_on(provider, job_request, service_ids=None, category_ids=None):
+    """
+    Whether a provider can offer on a public request: it's for a service they offer, or for one we don't list
+    in a category they work in (or in no category). Pass the provider's service and category ids to save queries.
+    """
+    service_ids = offered_service_ids(provider) if service_ids is None else service_ids
+    if {service.id for service in job_request.services.all()} & service_ids:
+        return True
+    if job_request.custom_service:
+        if job_request.category_id is None:
+            return True
+        category_ids = offered_category_ids(provider, service_ids) if category_ids is None else category_ids
+        return job_request.category_id in category_ids
+    return False
 
 
 def live_offer_count(job_request):
@@ -326,17 +352,32 @@ class ProviderRequestSerializer(serializers.ModelSerializer):
     my_offer = serializers.SerializerMethodField()
     saved = serializers.SerializerMethodField()
     private = serializers.SerializerMethodField()
+    can_offer = serializers.SerializerMethodField()
 
     class Meta:
         model = JobRequest
         fields = ("id", "reference", "title", "category", "services", "custom_service", "description", "details",
                   "fulfilment", "state", "city", "address", "budget_min", "budget_max", "budget_flexible", "deadline",
-                  "urgency", "private", "customer", "attachments", "stage", "offer_count", "my_offer", "saved",
-                  "published_at", "expires_at")
+                  "urgency", "private", "can_offer", "customer", "attachments", "stage", "offer_count", "my_offer",
+                  "saved", "published_at", "expires_at")
         read_only_fields = fields
 
     def viewer(self):
         return self.context["request"].user
+
+    def offered(self):
+        """The viewer's service and category ids, looked up once for a whole feed"""
+        if not hasattr(self, "_offered"):
+            service_ids = offered_service_ids(self.viewer())
+            self._offered = (service_ids, offered_category_ids(self.viewer(), service_ids))
+        return self._offered
+
+    def get_can_offer(self, job_request):
+        """Whether the request is for one of their services (the API refuses offers otherwise)"""
+        if job_request.visibility == "PRIVATE":
+            return job_request.target_provider_id == self.viewer().pk
+        service_ids, category_ids = self.offered()
+        return can_offer_on(self.viewer(), job_request, service_ids, category_ids)
 
     def is_chosen(self, job_request):
         offer = job_request.accepted_offer
