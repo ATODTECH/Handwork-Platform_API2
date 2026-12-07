@@ -29,7 +29,7 @@ class AdvanceTests(BookingTestCase):
     def confirmed(self, booking, amount="6000"):
         advance_id = self.data(self.ask(booking, amount))["id"]
         self.as_customer()
-        self.client.post(f"/api/advances/{advance_id}/approve")
+        self.client.post(f"/api/advances/{advance_id}/approve", {"acknowledged": True}, format="json")
         return AdvanceRequest.objects.get(pk=advance_id)
 
     def release(self, advance, transfer=None):
@@ -73,6 +73,31 @@ class AdvanceTests(BookingTestCase):
         response = self.client.post("/api/advances", {"booking": booking.id, "amount": "100", "reason": "Pipes and fittings"}, format="json")
         self.assertEqual(response.status_code, 403)
 
+    def test_confirming_needs_the_tick_and_keeps_what_they_agreed_to(self):
+        booking = self.paid()
+        advance_id = self.data(self.ask(booking))["id"]
+        self.as_customer()
+        pending = self.data(self.client.get("/api/advances"))[0]
+        self.assertIn("₦6,000 advance", pending["acknowledgement"])
+        self.assertIsNone(pending["customer_acknowledged_at"])
+
+        response = self.client.post(f"/api/advances/{advance_id}/approve")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("acknowledged", response.json()["data"])
+        self.assertEqual(self.client.post(f"/api/advances/{advance_id}/approve", {"acknowledged": False},
+                                          format="json").status_code, 400)
+        self.assertEqual(AdvanceRequest.objects.get(pk=advance_id).status, "PENDING")
+
+        response = self.client.post(f"/api/advances/{advance_id}/approve", {"acknowledged": True}, format="json")
+        self.assertEqual(self.data(response)["status"], "APPROVED")
+        advance = AdvanceRequest.objects.get(pk=advance_id)
+        self.assertEqual(advance.customer_acknowledgement, pending["acknowledgement"])
+        self.assertIsNotNone(advance.customer_acknowledged_at)
+        # Staff see it too
+        self.client.force_authenticate(self.admin)
+        seen = self.data(self.client.get(f"/api/admin/advances/{advance_id}"))
+        self.assertEqual(seen["customer_acknowledgement"], pending["acknowledgement"])
+
     def test_customer_declines_or_artisan_withdraws(self):
         booking = self.paid()
         advance_id = self.data(self.ask(booking))["id"]
@@ -90,7 +115,7 @@ class AdvanceTests(BookingTestCase):
         self.assertEqual(response.status_code, 400)
         send.assert_not_called()
         self.as_customer()
-        self.client.post(f"/api/advances/{advance.id}/approve")
+        self.client.post(f"/api/advances/{advance.id}/approve", {"acknowledged": True}, format="json")
         # Support staff (not admins) can see it but not pay it out
         self.client.force_authenticate(make_user("support@example.com", is_staff=True))
         self.assertEqual(len(self.data(self.client.get("/api/admin/advances?status=awaiting"))), 1)

@@ -20,11 +20,13 @@ from rest_framework.permissions import IsAdminUser, IsAuthenticated
 
 from main.models import BankDetails, Notification, User
 from main.permissions import IsStaffAdmin
-from services.advances import RELEASE_STATUSES, advance_available, advance_cap, can_request_advance
+from services.advances import (
+    RELEASE_STATUSES, acknowledgement_text, advance_available, advance_cap, can_request_advance,
+)
 from services.models.job_models import AdvanceRequest, BookArtisan, Transaction, Withdrawal
 from services.serializers.job_serializers import (
-    AdminAdvanceSerializer, AdvanceRequestSerializer, DeclineAdvanceSerializer, RejectAdvanceSerializer,
-    RequestAdvanceSerializer,
+    AdminAdvanceSerializer, AdvanceRequestSerializer, ApproveAdvanceSerializer, DeclineAdvanceSerializer,
+    RejectAdvanceSerializer, RequestAdvanceSerializer,
 )
 from services.views.payouts import OPEN_WITHDRAWAL_STATUSES, send_withdrawal
 
@@ -120,9 +122,15 @@ class AdvanceRequestViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
                 return bad_request("This request has already been settled.")
             if advance.booking.status not in RELEASE_STATUSES:
                 return bad_request("This job has moved on, so the advance can't be paid now.")
+            # They must tick that they've checked what the money is for; what they agreed to is kept as evidence
+            ApproveAdvanceSerializer(data=request.data).is_valid(raise_exception=True)
+            now = timezone.now()
             advance.status = "APPROVED"
-            advance.customer_responded_at = timezone.now()
-            advance.save(update_fields=["status", "customer_responded_at"])
+            advance.customer_responded_at = now
+            advance.customer_acknowledgement = acknowledgement_text(advance)
+            advance.customer_acknowledged_at = now
+            advance.save(update_fields=["status", "customer_responded_at", "customer_acknowledgement",
+                                        "customer_acknowledged_at"])
             notify(advance.artisan, f"{advance.booking.client.first_name} confirmed your request for a ₦{advance.amount:,} advance. "
                                     f"Our team will release it shortly.")
         logger.info(f"Advance {advance.id} confirmed by the customer")

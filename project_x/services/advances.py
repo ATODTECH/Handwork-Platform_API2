@@ -16,6 +16,18 @@ RELEASE_STATUSES = ("Paid", "In Progress", "Completed")
 CENT = Decimal('0.01')
 
 
+def acknowledgement_text(advance):
+    """
+    What the customer ticks before confirming an advance. Shown by the web as it comes from here, and stored word for
+    word when they confirm, so staff can see exactly what was agreed if the job goes wrong. Change the wording here.
+    """
+    name = advance.artisan.first_name
+    amount = Decimal(advance.amount)
+    naira = f"₦{amount:,.0f}" if amount == amount.to_integral_value() else f"₦{amount:,.2f}"
+    return (f"I've checked with {name} what this {naira} advance is for and that the materials are right. "
+            f"I understand it will be paid to {name} before the job is done.")
+
+
 def amount_paid(booking):
     """What the customer paid us for the job (the price less any referral discount)"""
     return ((booking.agreed_amount or Decimal('0')) - booking.referral_discount).quantize(CENT)

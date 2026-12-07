@@ -209,6 +209,10 @@ class AdvanceRequest(models.Model):
     reason = models.TextField()
     status = models.CharField(max_length=10, choices=STATUS, default="PENDING")
     customer_responded_at = models.DateTimeField(null=True, blank=True)
+    # When confirming, the customer ticks that they've checked what the money is for (see acknowledgement_text).
+    # The words they agreed to are kept as they were, as evidence if the job goes wrong
+    customer_acknowledgement = models.TextField(blank=True, default="")
+    customer_acknowledged_at = models.DateTimeField(null=True, blank=True)
     # Why the customer declined, why staff rejected it, or why it was cancelled
     note = models.TextField(blank=True, default="")
     reviewed_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
