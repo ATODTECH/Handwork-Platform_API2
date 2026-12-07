@@ -126,8 +126,8 @@ class JobRequestSerializer(serializers.ModelSerializer):
     class Meta:
         model = JobRequest
         fields = ("id", "reference", "title", "category", "services", "custom_service", "description", "details",
-                  "fulfilment", "state", "city", "address", "budget_min", "budget_max", "budget_flexible", "deadline",
-                  "urgency", "visibility", "target_provider", "status", "stage", "offer_count", "attachments",
+                  "job_type", "materials", "fulfilment", "state", "city", "address", "landmark", "budget_min",
+                  "budget_max", "budget_flexible", "deadline", "urgency", "visibility", "target_provider", "status", "stage", "offer_count", "attachments",
                   "published_at", "expires_at", "closed_at", "close_reason", "accepted_offer", "booking_id",
                   "created_at", "updated_at")
         read_only_fields = ("status", "published_at", "expires_at", "closed_at", "close_reason", "accepted_offer",
@@ -180,6 +180,9 @@ class JobRequestSerializer(serializers.ModelSerializer):
             if len(str(key)) > 60 or len(str(value)) > MAX_DETAIL_LENGTH:
                 raise serializers.ValidationError(f"{key} is too long.")
         return details
+
+    def validate_landmark(self, landmark):
+        return " ".join(landmark.split())
 
     def validate_deadline(self, deadline):
         changed = self.instance is None or self.instance.deadline != deadline
@@ -347,6 +350,7 @@ class ProviderRequestSerializer(serializers.ModelSerializer):
     customer = serializers.SerializerMethodField()
     attachments = serializers.SerializerMethodField()
     address = serializers.SerializerMethodField()
+    landmark = serializers.SerializerMethodField()
     stage = serializers.SerializerMethodField()
     offer_count = serializers.SerializerMethodField()
     my_offer = serializers.SerializerMethodField()
@@ -357,8 +361,8 @@ class ProviderRequestSerializer(serializers.ModelSerializer):
     class Meta:
         model = JobRequest
         fields = ("id", "reference", "title", "category", "services", "custom_service", "description", "details",
-                  "fulfilment", "state", "city", "address", "budget_min", "budget_max", "budget_flexible", "deadline",
-                  "urgency", "private", "can_offer", "customer", "attachments", "stage", "offer_count", "my_offer",
+                  "job_type", "materials", "fulfilment", "state", "city", "address", "landmark", "budget_min",
+                  "budget_max", "budget_flexible", "deadline", "urgency", "private", "can_offer", "customer", "attachments", "stage", "offer_count", "my_offer",
                   "saved", "published_at", "expires_at")
         read_only_fields = fields
 
@@ -402,6 +406,9 @@ class ProviderRequestSerializer(serializers.ModelSerializer):
 
     def get_address(self, job_request):
         return job_request.address if self.is_chosen(job_request) else None
+
+    def get_landmark(self, job_request):
+        return job_request.landmark if self.is_chosen(job_request) else None
 
     def get_stage(self, job_request):
         stage = request_stage(job_request)

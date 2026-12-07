@@ -585,6 +585,8 @@ class OfferViewSet(viewsets.ModelViewSet):
                 return Response({"detail": "This provider isn't taking work right now."},
                                 status=status.HTTP_400_BAD_REQUEST)
             address = agreement.get("address") or job_request.address
+            if address and address == job_request.address and job_request.landmark:
+                address = f"{address} (near {job_request.landmark})"[:400]
             if job_request.fulfilment in ("ON_SITE", "DELIVERY") and not address:
                 return Response({"address": ["Enter the address for the job."]}, status=status.HTTP_400_BAD_REQUEST)
 
