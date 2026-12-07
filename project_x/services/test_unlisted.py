@@ -84,6 +84,21 @@ class UnlistedServiceTests(MarketplaceTestCase):
         again = self.client.post(f"/api/admin/requests/{first['id']}/assign-service", {"service": service.id}, format="json")
         self.assertEqual(again.status_code, 400)
 
+    def test_the_feed_says_whether_they_can_offer(self):
+        listed = self.published()
+        in_category = self.pool()
+        not_listed = self.pool(category=None)
+
+        def can_offer(provider):
+            self.client.force_authenticate(provider)
+            items = self.data(self.client.get("/api/requests/feed?all=true"))
+            return {item["id"]: item["can_offer"] for item in items}
+
+        self.assertEqual(can_offer(self.tailor),
+                         {listed["id"]: False, in_category["id"]: False, not_listed["id"]: True})
+        self.assertEqual(can_offer(self.plumber),
+                         {listed["id"]: True, in_category["id"]: True, not_listed["id"]: True})
+
     def test_moving_to_an_existing_service_or_naming_a_duplicate(self):
         job_request = self.pool()
         self.client.force_authenticate(make_user("staff@example.com", is_staff=True))

@@ -22,14 +22,14 @@ from chat.messaging import (
 from chat.models import Message
 from chat.serializers import MessageSerializer
 from django.core.exceptions import ValidationError as DjangoValidationError
-from main.models import Notification, Skill, User
+from main.models import Notification, User
 from services.models.job_models import BookArtisan
 from services.models.marketplace_models import JobRequest, Offer, OfferRevision, RequestAttachment, SavedRequest
-from services.models.services_models import Category
 from services.serializers.marketplace_serializers import (
     LIVE_OFFER_STATUSES, AcceptOfferSerializer, AttachmentSerializer, AttachmentUploadSerializer,
     CloseRequestSerializer, CustomerOfferSerializer, JobRequestSerializer, OfferSerializer, ProviderOfferSerializer,
-    ProviderRequestSerializer, RejectOfferSerializer, publish_errors,
+    ProviderRequestSerializer, RejectOfferSerializer, can_offer_on, offered_category_ids, offered_service_ids,
+    publish_errors,
 )
 
 logger = logging.getLogger("services")
@@ -73,15 +73,6 @@ def require_provider(user):
         raise PermissionDenied("Requests open up once our team has approved your account.")
 
 
-def offered_service_ids(provider):
-    return set(Skill.objects.filter(artisan=provider).values_list("services", flat=True)) - {None}
-
-
-def offered_category_ids(provider):
-    """Categories holding a service the provider offers"""
-    return set(Category.objects.filter(service__in=offered_service_ids(provider)).values_list("id", flat=True))
-
-
 def reachable_requests(provider, include_unlisted=True):
     """
     Requests a provider can offer on: those for a service they offer, those for an unlisted service in a
@@ -93,14 +84,6 @@ def reachable_requests(provider, include_unlisted=True):
     if include_unlisted:
         reach |= unlisted & Q(category__isnull=True)
     return reach
-
-
-def can_offer_on(provider, job_request):
-    if set(job_request.services.values_list("id", flat=True)) & offered_service_ids(provider):
-        return True
-    if job_request.custom_service:
-        return job_request.category_id is None or job_request.category_id in offered_category_ids(provider)
-    return False
 
 
 def matching_providers(job_request):
