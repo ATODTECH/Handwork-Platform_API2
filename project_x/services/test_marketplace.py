@@ -90,6 +90,27 @@ class MarketplaceTestCase(ApiTestCase):
 
 
 class RequestTests(MarketplaceTestCase):
+    def test_job_type_materials_and_landmark(self):
+        job_request = self.published(job_type="REPAIR", materials="CUSTOMER", landmark="  Opposite   Shoprite ")
+        self.assertEqual((job_request["job_type"], job_request["materials"], job_request["landmark"]),
+                         ("REPAIR", "CUSTOMER", "Opposite Shoprite"))
+        self.client.force_authenticate(self.customer)
+        invalid = self.client.post("/api/requests", {"title": "Leaking kitchen sink", "services": [self.plumbing.id],
+                                                     "description": "Water drips from under the sink.",
+                                                     "job_type": "EMERGENCY"}, format="json")
+        self.assertEqual(invalid.status_code, 400)
+        self.assertIn("job_type", invalid.json()["data"])
+
+        # Like the address, the landmark is only for the provider whose offer is accepted
+        self.client.force_authenticate(self.plumber)
+        seen = self.data(self.client.get(f"/api/requests/{job_request['id']}"))
+        self.assertEqual((seen["job_type"], seen["materials"], seen["landmark"]), ("REPAIR", "CUSTOMER", None))
+
+        booking_id = self.data(self.accept(self.data(self.offer(job_request))["id"]))["booking_id"]
+        self.assertEqual(BookArtisan.objects.get(pk=booking_id).address, "3 Fadeyi Street, Yaba (near Opposite Shoprite)")
+        self.client.force_authenticate(self.plumber)
+        self.assertEqual(self.data(self.client.get(f"/api/requests/{job_request['id']}"))["landmark"], "Opposite Shoprite")
+
     def test_a_customer_drafts_and_publishes_a_request(self):
         job_request = self.draft()
         self.assertEqual(job_request["status"], "DRAFT")

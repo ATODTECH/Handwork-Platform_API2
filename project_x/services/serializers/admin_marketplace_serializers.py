@@ -53,8 +53,8 @@ class AdminRequestSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = JobRequest
-        fields = ("id", "reference", "title", "category", "category_id", "services", "custom_service", "customer", "fulfilment", "state", "city",
-                  "budget_min", "budget_max", "budget_flexible", "deadline", "urgency", "visibility",
+        fields = ("id", "reference", "title", "category", "category_id", "services", "custom_service", "customer",
+                  "job_type", "materials", "fulfilment", "state", "city", "budget_min", "budget_max", "budget_flexible", "deadline", "urgency", "visibility",
                   "target_provider", "status", "stage", "offer_count", "open_reports", "booking_id",
                   "published_at", "expires_at", "closed_at", "close_reason", "created_at", "updated_at")
         read_only_fields = fields
@@ -87,7 +87,7 @@ class AdminRequestDetailSerializer(AdminRequestSerializer):
     offers = AdminOfferSerializer(many=True, read_only=True)
 
     class Meta(AdminRequestSerializer.Meta):
-        fields = AdminRequestSerializer.Meta.fields + ("description", "details", "address", "attachments", "offers")
+        fields = AdminRequestSerializer.Meta.fields + ("description", "details", "address", "landmark", "attachments", "offers")
         read_only_fields = fields
 
 

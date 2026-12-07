@@ -43,6 +43,25 @@ class JobRequest(models.Model):
         ("PUBLIC", "Any matching provider"),
         ("PRIVATE", "One provider I chose"),
     )
+    # What kind of job it is. Emergencies are an urgency, not a job type
+    JOB_TYPE = (
+        ("REPAIR", "Repair"),
+        ("INSTALLATION", "Installation"),
+        ("MAINTENANCE", "Maintenance"),
+        ("NEW_CONSTRUCTION", "New construction"),
+        ("REPLACEMENT", "Replacement"),
+        ("CUSTOM_PRODUCTION", "Custom production"),
+        ("INSPECTION", "Inspection"),
+        ("CONSULTATION", "Consultation"),
+        ("OTHER", "Other"),
+    )
+    # Who supplies the materials. Buying them through Handwork Expert waits for the goods marketplace
+    MATERIALS = (
+        ("CUSTOMER", "Labour only: I have the materials"),
+        ("PROVIDER", "Labour and materials: the artisan provides them"),
+        ("RECOMMEND", "Recommend the materials I should buy"),
+        ("NONE", "No materials needed"),
+    )
 
     customer = models.ForeignKey(User, on_delete=models.PROTECT, related_name="job_requests",
                                  limit_choices_to={"role": "USER"})
@@ -54,14 +73,18 @@ class JobRequest(models.Model):
     custom_service = models.CharField(max_length=80, blank=True, default="")
     title = models.CharField(max_length=120)
     description = models.TextField()
-    # Category-specific details: quantity, materials, dimensions, size, vehicle make and year...
+    # Category-specific details: quantity, dimensions, size, vehicle make and year...
     details = models.JSONField(default=dict, blank=True)
+    # Blank on requests posted before these were asked
+    job_type = models.CharField(max_length=20, choices=JOB_TYPE, blank=True, default="")
+    materials = models.CharField(max_length=10, choices=MATERIALS, blank=True, default="")
 
     fulfilment = models.CharField(max_length=10, choices=FULFILMENT, default="ON_SITE")
     state = models.CharField(max_length=40, blank=True, default="")
     city = models.CharField(max_length=60, blank=True, default="")
-    # Only the provider whose offer is accepted sees the address
+    # Only the provider whose offer is accepted sees the address and landmark
     address = models.CharField(max_length=400, blank=True, default="")
+    landmark = models.CharField(max_length=120, blank=True, default="")
 
     budget_min = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
     budget_max = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
