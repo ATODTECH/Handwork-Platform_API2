@@ -1,5 +1,6 @@
 from rest_framework import serializers
 from . import BookArtisan, Skill, Rating, RatingSerializers
+from services.advances import acknowledgement_text
 from services.models.job_models import AdvanceRequest, MaterialQuote
 from django.shortcuts import get_list_or_404
 from django.utils import timezone
@@ -149,12 +150,19 @@ class MaterialQuoteSerializer(serializers.ModelSerializer):
 class AdvanceRequestSerializer(serializers.ModelSerializer):
     """An advance request as the customer and artisan see it"""
     sent_to_bank = serializers.SerializerMethodField()
+    acknowledgement = serializers.SerializerMethodField()
 
     class Meta:
         model = AdvanceRequest
         fields = ('id', 'booking', 'amount', 'reason', 'status', 'note', 'created_at', 'customer_responded_at',
-                  'released_at', 'sent_to_bank')
+                  'acknowledgement', 'customer_acknowledged_at', 'released_at', 'sent_to_bank')
         read_only_fields = fields
+
+    def get_acknowledgement(self, advance):
+        """What the customer agreed to, or, while it waits for them, what they'll be asked to tick"""
+        if advance.customer_acknowledgement:
+            return advance.customer_acknowledgement
+        return acknowledgement_text(advance) if advance.status == "PENDING" else ""
 
     def get_sent_to_bank(self, advance):
         """Whether the release went straight to the artisan's bank (False: it's in their wallet balance)"""
@@ -166,6 +174,15 @@ class RequestAdvanceSerializer(serializers.Serializer):
     booking = serializers.IntegerField()
     amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('1'))
     reason = serializers.CharField(min_length=10, max_length=1000, trim_whitespace=True)
+
+
+class ApproveAdvanceSerializer(serializers.Serializer):
+    acknowledged = serializers.BooleanField(default=False)
+
+    def validate_acknowledged(self, acknowledged):
+        if not acknowledged:
+            raise serializers.ValidationError("Tick the box to confirm you've checked what the advance is for.")
+        return acknowledged
 
 
 class DeclineAdvanceSerializer(serializers.Serializer):
@@ -188,7 +205,7 @@ class AdminAdvanceSerializer(serializers.ModelSerializer):
     class Meta:
         model = AdvanceRequest
         fields = ('id', 'booking', 'amount', 'reason', 'status', 'note', 'created_at', 'customer_responded_at',
-                  'reviewed_by', 'reviewed_at', 'released_at', 'sent_to_bank', 'withdrawal_status', 'artisan',
+                  'customer_acknowledgement', 'customer_acknowledged_at', 'reviewed_by', 'reviewed_at', 'released_at', 'sent_to_bank', 'withdrawal_status', 'artisan',
                   'client', 'job')
         read_only_fields = fields
 
