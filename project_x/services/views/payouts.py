@@ -18,7 +18,7 @@ from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.permissions import IsAdminUser
 
 from main.models import BankDetails, Notification, User
-from main.paystack import PaystackError, bank_code_for, create_recipient, resolve_account, send_transfer
+from main.paystack import PaystackError, bank_code_for, create_recipient, resolve_account, send_transfer, verify_transfer
 from main.permissions import IsArtisanPermission, IsStaffAdmin
 from services.models.job_models import AdvanceRequest, BookArtisan, Transaction, Withdrawal
 from services.serializers.payout_serializers import (
@@ -235,7 +235,7 @@ class AdminWithdrawalViewSet(viewsets.ReadOnlyModelViewSet):
 
     def get_permissions(self):
         # Sending money is an admin decision; Support staff can see withdrawals but not approve or reject them
-        if self.action in ("approve", "reject"):
+        if self.action in ("approve", "reject", "check"):
             return [IsStaffAdmin()]
         return super().get_permissions()
 
@@ -267,6 +267,34 @@ class AdminWithdrawalViewSet(viewsets.ReadOnlyModelViewSet):
         return response.Response(self.get_serializer(withdrawal).data)
 
     @action(detail=True, methods=["post"])
+    def check(self, request, pk=None):
+        """
+        Asks Paystack what happened to a withdrawal that's still sending, for when no webhook settles it
+        (an abandoned transfer, or a webhook that never arrived). Paid, failed or still sending, as Paystack says.
+        """
+        withdrawal = self.get_object()
+        if withdrawal.status != "PROCESSING":
+            return response.Response({"detail": "Only a withdrawal that's still sending can be checked."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            transfer = verify_transfer(withdrawal.reference)
+        except PaystackError as error:
+            return response.Response({"detail": f"Paystack: {error}"}, status=status.HTTP_400_BAD_REQUEST)
+
+        transfer_status = (transfer or {}).get("status", "")
+        with transaction.atomic():
+            withdrawal = get_withdrawal_for_update(pk)
+            if withdrawal.status == "PROCESSING":
+                if transfer_status == "success":
+                    mark_paid(withdrawal)
+                elif transfer_status in TRANSFER_FAILURES:
+                    mark_failed(withdrawal, TRANSFER_FAILURES[transfer_status])
+                elif transfer_status == "otp" and withdrawal.note != OTP_NOTE:
+                    withdrawal.note = OTP_NOTE
+                    withdrawal.save(update_fields=["note"])
+        logger.info(f"Withdrawal {withdrawal.id} checked by {request.user.email}: Paystack says {transfer_status}, now {withdrawal.status}")
+        return response.Response(self.get_serializer(withdrawal).data)
+
+    @action(detail=True, methods=["post"])
     def reject(self, request, pk=None):
         serializer = RejectWithdrawalSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -281,6 +309,17 @@ class AdminWithdrawalViewSet(viewsets.ReadOnlyModelViewSet):
             refund(withdrawal, "REJECTED", reason)
             notify(withdrawal, f"Your withdrawal of ₦{withdrawal.amount:,} wasn't approved, so it's back in your balance: {reason}")
         return response.Response(self.get_serializer(withdrawal).data)
+
+
+# What a transfer's status on Paystack means for the withdrawal, when Paystack is asked directly
+TRANSFER_FAILURES = {
+    "failed": "The bank didn't accept the transfer.",
+    "reversed": "The bank reversed the transfer.",
+    "abandoned": "Paystack abandoned the transfer because no one entered the OTP in time.",
+    "rejected": "Paystack didn't allow the transfer.",
+    "blocked": "Paystack didn't allow the transfer.",
+}
+OTP_NOTE = "Paystack is waiting for an OTP. Turn off OTP for transfers in the Paystack dashboard, then finish it there."
 
 
 def send_withdrawal(pk, reason):
@@ -310,7 +349,7 @@ def send_withdrawal(pk, reason):
             mark_failed(withdrawal, "The bank didn't accept the transfer.")
         elif transfer_status == "otp":
             # Stays PROCESSING: Paystack waits for an OTP, which API transfers can't give
-            withdrawal.note = "Paystack is waiting for an OTP. Turn off OTP for transfers in the Paystack dashboard, then finish it there."
+            withdrawal.note = OTP_NOTE
             withdrawal.save(update_fields=["note"])
     return withdrawal
 

@@ -759,6 +759,50 @@ class WithdrawalTests(ApiTestCase):
         self.assertIn("Insufficient balance", self.data(response)["note"])
         self.assertEqual(self.balance(), 20000)
 
+    def check(self, withdrawal, transfer=None, error=None):
+        self.client.force_authenticate(self.staff)
+        with mock.patch("services.views.payouts.verify_transfer", return_value=transfer, side_effect=error) as verify:
+            response = self.client.post(f"/api/admin/withdrawals/{withdrawal.id}/check")
+        return response, verify
+
+    def sending(self):
+        self.withdraw()
+        withdrawal = Withdrawal.objects.get()
+        self.approve(withdrawal, transfer={"status": "otp", "transfer_code": "TRF_1"})
+        return withdrawal
+
+    def test_checking_an_abandoned_transfer_refunds_it(self):
+        withdrawal = self.sending()
+        response, verify = self.check(withdrawal, transfer={"status": "abandoned"})
+        verify.assert_called_once_with(withdrawal.reference)
+        self.assertEqual(self.data(response)["status"], "FAILED")
+        self.assertIn("OTP", self.data(response)["note"])
+        self.assertEqual(self.balance(), 20000)
+        # Settled now: checking again does nothing
+        response, verify = self.check(withdrawal, transfer={"status": "abandoned"})
+        self.assertEqual(response.status_code, 400)
+        verify.assert_not_called()
+        self.assertEqual(self.balance(), 20000)
+
+    def test_checking_a_successful_transfer_marks_it_paid(self):
+        withdrawal = self.sending()
+        response, _ = self.check(withdrawal, transfer={"status": "success"})
+        self.assertEqual((self.data(response)["status"], self.balance()), ("PAID", 15000))
+
+    def test_checking_a_transfer_still_on_its_way_leaves_it(self):
+        withdrawal = self.sending()
+        for paystack_status in ("pending", "otp"):
+            response, _ = self.check(withdrawal, transfer={"status": paystack_status})
+            self.assertEqual(self.data(response)["status"], "PROCESSING")
+        response, _ = self.check(withdrawal, error=PaystackError("Transfer not found"))
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.balance(), 15000)
+
+    def test_only_admins_check(self):
+        withdrawal = self.sending()
+        self.client.force_authenticate(self.artisan)
+        self.assertEqual(self.client.post(f"/api/admin/withdrawals/{withdrawal.id}/check").status_code, 403)
+
     def test_rejecting_refunds_it(self):
         self.withdraw()
         withdrawal = Withdrawal.objects.get()

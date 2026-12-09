@@ -78,6 +78,11 @@ def send_transfer(amount, recipient_code, reference, reason):
     })
 
 
+def verify_transfer(reference):
+    """Paystack's current record of a transfer we sent (status: success, failed, reversed, abandoned, otp, pending…)"""
+    return _request("GET", f"/transfer/verify/{reference}")
+
+
 def refund_charge(reference, amount=None):
     """
     Refunds a customer's payment, in full or (with `amount`, in naira) in part; returns Paystack's refund
