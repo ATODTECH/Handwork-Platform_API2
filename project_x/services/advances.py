@@ -24,8 +24,7 @@ def acknowledgement_text(advance):
     name = advance.artisan.first_name
     amount = Decimal(advance.amount)
     naira = f"₦{amount:,.0f}" if amount == amount.to_integral_value() else f"₦{amount:,.2f}"
-    return (f"I've checked with {name} what this {naira} advance is for and that the materials are right. "
-            f"I understand it will be paid to {name} before the job is done.")
+    return f"I've agreed with {name} what this {naira} advance is for, and understand it's paid before the job is done."
 
 
 def amount_paid(booking):
