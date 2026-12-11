@@ -148,11 +148,11 @@ def request_upload_path(attachment, filename):
 
 
 class RequestAttachment(models.Model):
-    """A photo or short video of what the customer needs. Kept private and served through signed links."""
-    KIND = (("IMAGE", "Image"), ("VIDEO", "Video"))
+    """A photo, short video or document (plans, quotes) for what the customer needs. Kept private and served through signed links."""
+    KIND = (("IMAGE", "Image"), ("VIDEO", "Video"), ("DOCUMENT", "Document"))
 
     request = models.ForeignKey(JobRequest, on_delete=models.CASCADE, related_name="attachments")
-    kind = models.CharField(max_length=5, choices=KIND)
+    kind = models.CharField(max_length=8, choices=KIND)
     file = models.FileField(upload_to=request_upload_path, storage=private_media_storage)
     content_type = models.CharField(max_length=100)
     size = models.PositiveIntegerField()

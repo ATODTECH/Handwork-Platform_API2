@@ -1,4 +1,5 @@
 from main.models import User, Skill, BankDetails, OnboardingLevel, Rating, Notification
+from main.uploads import DOCUMENT_LABEL, document_type, image_type
 from main.paystack import PaystackError, bank_code_for, create_recipient, resolve_account
 from services.models.services_models import Services
 from rest_framework import serializers
@@ -267,6 +268,17 @@ class ArtisanSerializer(serializers.ModelSerializer):
         if self.instance is None and not attrs.get("password"):
             raise serializers.ValidationError({"password": "This field is required."})
         return attrs
+
+    MAX_DOCUMENT_BYTES = 5 * 1024 * 1024
+
+    def validate_document(self, document):
+        if document is None:
+            return document
+        if not (image_type(document) or document_type(document)):
+            raise serializers.ValidationError(f"Upload a JPG, PNG or WebP photo, or a {DOCUMENT_LABEL} file, of your ID.")
+        if document.size > self.MAX_DOCUMENT_BYTES:
+            raise serializers.ValidationError("That file is too big. The limit is 5 MB.")
+        return document
 
     # Changing these after a rejection sends the artisan back for review
     REVIEWED_FIELDS = ("nin", "document", "document_type", "address", "state", "city")

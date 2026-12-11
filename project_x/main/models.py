@@ -76,7 +76,8 @@ class User(AbstractUser):
     country = models.CharField(max_length=80, null=True)
     nin = models.CharField(max_length=11, null=True)
     bvn = models.CharField(max_length=11, null=True)
-    document = models.ImageField(
+    # A photo or a PDF of the ID; the serializer checks which
+    document = models.FileField(
         translation.gettext_lazy('onboarding_docs'),
         upload_to='onboarding_docs/',
         null=True,
@@ -107,6 +108,8 @@ class User(AbstractUser):
     verification_note = models.TextField(blank=True, default="")
     verified_at = models.DateTimeField(null=True, blank=True)
     verified_by = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    # Dashboard walkthroughs this account has finished or skipped, e.g. ["customer"], so they show once, on any device
+    seen_tours = models.JSONField(default=list, blank=True)
 
     USERNAME_FIELD = 'email'
     REQUIRED_FIELDS = []
