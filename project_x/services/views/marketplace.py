@@ -9,13 +9,13 @@ from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, Prefetch, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from PIL import Image, UnidentifiedImageError
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from main.uploads import DOCUMENT_LABEL, IMAGE_TYPES, document_type, image_type
 from chat.messaging import (
     broadcast_request_message, can_message_request, check_request_message, request_thread_problem,
 )
@@ -34,12 +34,13 @@ from services.serializers.marketplace_serializers import (
 
 logger = logging.getLogger("services")
 
-IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 VIDEO_TYPES = {"video/mp4", "video/quicktime", "video/webm"}
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_VIDEO_BYTES = 50 * 1024 * 1024
+MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 MAX_IMAGES = 8
 MAX_VIDEOS = 2
+MAX_DOCUMENTS = 3
 # How many matching providers hear about a new request, so they aren't flooded
 NOTIFY_PROVIDERS_LIMIT = 30
 # A request reopened after its booking is cancelled takes offers for at least this long
@@ -260,11 +261,11 @@ class JobRequestViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"], url_path="attachments")
     def add_attachment(self, request, pk=None):
-        """One photo or video per call, so the page can show each upload's progress"""
+        """One photo, video or document per call, so the page can show each upload's progress"""
         require_customer(request.user)
         job_request = get_object_or_404(JobRequest, pk=pk, customer=request.user)
         if job_request.status not in ("DRAFT", "OPEN"):
-            return Response({"detail": "Photos and videos can't be changed any more."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"detail": "Attachments can't be changed any more."}, status=status.HTTP_400_BAD_REQUEST)
         serializer = AttachmentUploadSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         upload = serializer.validated_data["file"]
@@ -275,21 +276,20 @@ class JobRequestViewSet(viewsets.ModelViewSet):
             kind, limit, max_bytes, label = "IMAGE", MAX_IMAGES, MAX_IMAGE_BYTES, "photos"
         elif content_type in VIDEO_TYPES:
             kind, limit, max_bytes, label = "VIDEO", MAX_VIDEOS, MAX_VIDEO_BYTES, "videos"
+        elif document_type(upload):
+            content_type = document_type(upload)
+            kind, limit, max_bytes, label = "DOCUMENT", MAX_DOCUMENTS, MAX_DOCUMENT_BYTES, "documents"
         else:
-            return Response({"file": ["Upload a JPG, PNG or WebP photo, or an MP4, MOV or WebM video."]},
+            return Response({"file": [f"Upload a JPG, PNG or WebP photo, an MP4, MOV or WebM video, or a {DOCUMENT_LABEL} document."]},
                             status=status.HTTP_400_BAD_REQUEST)
         if upload.size > max_bytes:
             return Response({"file": [f"That file is too big. The limit is {max_bytes // (1024 * 1024)} MB."]},
                             status=status.HTTP_400_BAD_REQUEST)
         if list(existing).count(kind) >= limit:
             return Response({"file": [f"You can add up to {limit} {label}."]}, status=status.HTTP_400_BAD_REQUEST)
-        if kind == "IMAGE":
-            try:
-                Image.open(upload).verify()
-            except (UnidentifiedImageError, OSError, SyntaxError):
-                return Response({"file": ["That photo couldn't be read. Try another one."]},
-                                status=status.HTTP_400_BAD_REQUEST)
-            upload.seek(0)
+        if kind == "IMAGE" and not image_type(upload):
+            return Response({"file": ["That photo couldn't be read. Try another one."]},
+                            status=status.HTTP_400_BAD_REQUEST)
 
         attachment = RequestAttachment.objects.create(
             request=job_request, kind=kind, file=upload, content_type=content_type, size=upload.size,
@@ -302,7 +302,7 @@ class JobRequestViewSet(viewsets.ModelViewSet):
         require_customer(request.user)
         job_request = get_object_or_404(JobRequest, pk=pk, customer=request.user)
         if job_request.status not in ("DRAFT", "OPEN"):
-            return Response({"detail": "Photos and videos can't be changed any more."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"detail": "Attachments can't be changed any more."}, status=status.HTTP_400_BAD_REQUEST)
         attachment = get_object_or_404(RequestAttachment, pk=attachment_id, request=job_request)
         attachment.file.delete(save=False)
         attachment.delete()

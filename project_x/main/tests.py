@@ -22,7 +22,7 @@ from rest_framework import serializers as drf_serializers
 from main.emails import ResendEmailBackend, ResendError, greeting, send_email
 from main.models import BankDetails, Notification, Rating, Skill, User
 from main.paystack import PaystackError
-from main.storage import PublicSpacesStorage
+from main.storage import PublicSpacesStorage, SpacesStorage
 from services.models.services_models import Category, Services
 from services.models.job_models import BookArtisan, Transaction, Withdrawal
 from services.serializers.job_serializers import ArtisanBookingSerializers
@@ -1143,3 +1143,54 @@ class EmailGreetingTests(ApiTestCase):
     def test_leaves_it_out_when_there_isnt(self):
         self.assertEqual(greeting(User(first_name="")), "Hi,")
         self.assertEqual(greeting(User(first_name="  ")), "Hi,")
+
+
+class IdDocumentUploadTests(ApiTestCase):
+    """The onboarding ID can be a photo or a document such as a NIN slip PDF"""
+
+    def setUp(self):
+        self.artisan = make_user("ada@example.com", role="ARTISAN")
+        self.client.force_authenticate(self.artisan)
+        self.url = f"/api/artisan/{self.artisan.id}"
+
+    def send(self, document):
+        with mock.patch.object(SpacesStorage, "save", return_value=f"onboarding_docs/{document.name}"):
+            return self.client.patch(self.url, {"nin": "12345678901", "document_type": "NIN", "document": document}, format="multipart")
+
+    def test_photos_pdfs_and_word_files_are_accepted(self):
+        for document in (
+            small_image("id.png"),
+            SimpleUploadedFile("nin-slip.pdf", b"%PDF-1.7 slip", content_type="application/pdf"),
+            SimpleUploadedFile("nin-slip.docx", b"PK\x03\x04 word", content_type="application/octet-stream"),
+        ):
+            self.assertEqual(self.send(document).status_code, 200, document.name)
+
+    def test_other_files_are_refused(self):
+        for document in (
+            SimpleUploadedFile("nin-slip.pdf", b"MZ not a pdf", content_type="application/pdf"),
+            SimpleUploadedFile("id.exe", b"MZ", content_type="application/octet-stream"),
+        ):
+            response = self.send(document)
+            self.assertEqual(response.status_code, 400, document.name)
+
+
+class TourTests(ApiTestCase):
+    """Walkthroughs are remembered on the account, so signing in elsewhere doesn't show them again"""
+
+    def setUp(self):
+        self.customer = make_user("ada@example.com")
+        self.client.force_authenticate(self.customer)
+
+    def test_new_accounts_have_seen_none(self):
+        self.assertEqual(self.data(self.client.get("/api/tours")), {"seen": []})
+
+    def test_marking_a_tour_seen_is_kept_once(self):
+        for _ in range(2):
+            response = self.client.post("/api/tours", {"tour": "customer"}, format="json")
+            self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(self.data(self.client.get("/api/tours")), {"seen": ["customer"]})
+
+    def test_unknown_tours_and_signed_out_requests_are_refused(self):
+        self.assertEqual(self.client.post("/api/tours", {"tour": "admin"}, format="json").status_code, 400)
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.get("/api/tours").status_code, 401)

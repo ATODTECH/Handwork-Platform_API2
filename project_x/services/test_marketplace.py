@@ -402,10 +402,27 @@ class AttachmentTests(MarketplaceTestCase):
         self.assertEqual(self.data(response)["url"], "https://signed.example/request_media/1/sink.png")
         saved.assert_called_once()
 
+    def test_documents_are_accepted(self, _url):
+        job_request = self.draft()
+        files = [
+            SimpleUploadedFile("plan.pdf", b"%PDF-1.4 plan", content_type="application/pdf"),
+            # Browsers often send Word files with a generic type: the extension and contents decide
+            SimpleUploadedFile("quote.docx", b"PK\x03\x04 word", content_type="application/octet-stream"),
+        ]
+        with mock.patch.object(SpacesStorage, "save", side_effect=["request_media/plan.pdf", "request_media/quote.docx"]):
+            responses = [self.upload(job_request, file) for file in files]
+        for response in responses:
+            self.assertEqual(response.status_code, 201, response.content)
+            self.assertEqual(self.data(response)["kind"], "DOCUMENT")
+        self.assertEqual(self.data(responses[1])["content_type"],
+                         "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+
     def test_unsupported_files_are_refused(self, _url):
         job_request = self.draft()
-        document = SimpleUploadedFile("notes.pdf", b"%PDF-1.4", content_type="application/pdf")
-        self.assertEqual(self.upload(job_request, document).status_code, 400)
+        renamed = SimpleUploadedFile("notes.pdf", b"MZ not a pdf", content_type="application/pdf")
+        self.assertEqual(self.upload(job_request, renamed).status_code, 400)
+        script = SimpleUploadedFile("run.exe", b"MZ", content_type="application/octet-stream")
+        self.assertEqual(self.upload(job_request, script).status_code, 400)
         fake = SimpleUploadedFile("fake.png", b"not an image", content_type="image/png")
         self.assertEqual(self.upload(job_request, fake).status_code, 400)
 
