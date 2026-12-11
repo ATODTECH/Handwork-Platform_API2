@@ -197,6 +197,11 @@ class AdvanceTests(BookingTestCase):
         self.assertEqual(response.status_code, 200)
         refund.assert_called_once_with("full_1_1", None)
         self.assertEqual(self.wallet(), 0)
+        # The artisan sees why their balance went down
+        self.client.force_authenticate(self.artisan)
+        activity = self.data(self.client.get("/api/wallet"))["activity"]
+        self.assertEqual(activity[0]["kind"], "advance_back")
+        self.assertEqual(Decimal(str(activity[0]["amount"])), Decimal("6000"))
 
     @mock.patch("services.views.admin_bookings.refund_charge", return_value={"status": "pending"})
     def test_taking_the_advance_back_needs_it_in_the_wallet(self, refund):

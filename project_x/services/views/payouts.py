@@ -153,6 +153,16 @@ def wallet(request):
         "note": withdrawal.note,
         "date": withdrawal.created_at,
     } for withdrawal in Withdrawal.objects.filter(artisan=artisan)[:50]]
+    # Advances staff took back from the wallet when they refunded the customer in full
+    activity += [{
+        "kind": "advance_back",
+        "id": f"advance-back-{taken.id}",
+        "amount": taken.net_amount,
+        "description": f"Advance taken back: {job_for(taken.booking)}'s job was refunded",
+        "status": "PAID",
+        "date": taken.created_at,
+    } for taken in Transaction.objects.filter(artisan=artisan, transaction_type='ADVANCE_BACK')
+        .select_related('booking__client').order_by('-created_at')[:50]]
     activity.sort(key=lambda item: item["date"], reverse=True)
 
     bank = BankDetails.objects.filter(artisan=artisan).first()
