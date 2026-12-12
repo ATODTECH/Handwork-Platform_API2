@@ -47,6 +47,16 @@ def _client_ip(request):
     return request.META.get("REMOTE_ADDR", "")
 
 
+class ClientScopedRateThrottle(ScopedRateThrottle):
+    """Scoped throttle keyed on the real client IP (first X-Forwarded-For hop).
+
+    DRF's default identifier uses the whole X-Forwarded-For string, which changes per request
+    behind Railway's proxy, so the count never accumulates. Keying on the stable client IP fixes that.
+    """
+    def get_ident(self, request):
+        return _client_ip(request)
+
+
 def _bump(key, window):
     """Increment a counter that expires `window` seconds after it is first set. Returns the new count."""
     cache.add(key, 0, timeout=window)
@@ -99,7 +109,7 @@ class SignUpUserView(viewsets.ModelViewSet):
         # Rate-limit sign-up so the "email already exists" reply can't be used to probe many addresses (SEC-06)
         if self.action == "create":
             self.throttle_scope = "signup"
-            return [ScopedRateThrottle()]
+            return [ClientScopedRateThrottle()]
         return super().get_throttles()
 
     def perform_create(self, serializer):
@@ -351,7 +361,7 @@ class SignUpArtisanViewSet(viewsets.ModelViewSet):
         # Same sign-up rate limit as customers (SEC-06)
         if self.action == "create":
             self.throttle_scope = "signup"
-            return [ScopedRateThrottle()]
+            return [ClientScopedRateThrottle()]
         return super().get_throttles()
 
     def get_serializer_class(self):
