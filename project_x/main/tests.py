@@ -980,6 +980,23 @@ class AuthAbuseLimitTests(ApiTestCase):
         self.client.post("/api/forgot-password/request-otp", {"email": "abuse@example.com"})
         self.assertEqual(len(mail.outbox), 1)
 
+    def test_signup_is_rate_limited_per_client_ip(self):
+        limit = 20  # matches DEFAULT_THROTTLE_RATES['signup'] = '20/hour'
+        # Invalid bodies still count against the throttle (it runs before validation)
+        codes = [
+            self.client.post("/api/user", {}, HTTP_X_FORWARDED_FOR="198.51.100.7").status_code
+            for _ in range(limit + 2)
+        ]
+        self.assertTrue(all(c == 400 for c in codes[:limit]), codes)
+        self.assertIn(429, codes[limit:])
+
+    def test_signup_throttle_is_per_ip_not_global(self):
+        # A different client IP is not affected by another IP's burst
+        for _ in range(21):
+            self.client.post("/api/user", {}, HTTP_X_FORWARDED_FOR="198.51.100.8")
+        other = self.client.post("/api/user", {}, HTTP_X_FORWARDED_FOR="203.0.113.9").status_code
+        self.assertEqual(other, 400)
+
     @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend", EMAIL_IN_BACKGROUND=False)
     def test_correct_code_still_verifies_after_a_couple_of_wrong_tries(self):
         self.client.post("/api/forgot-password/request-otp", {"email": "abuse@example.com"})
