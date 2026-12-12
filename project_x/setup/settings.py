@@ -17,7 +17,16 @@ SECRET_KEY = env('SECRET_KEY')
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = env.bool('DEBUG', default=False)
 
-ALLOWED_HOSTS = ["*"]
+# Real hostnames only (SEC-08). Override with the ALLOWED_HOSTS env var (comma-separated) when the
+# domains change. ".railway.app" covers the API's public host and Railway's health check.
+ALLOWED_HOSTS = env.list('ALLOWED_HOSTS', default=[
+    '.up.railway.app',
+    '.railway.app',
+    'handworkexpert.com',
+    '.handworkexpert.com',
+    'localhost',
+    '127.0.0.1',
+])
 
 # Application definition
 INSTALLED_APPS = [
@@ -76,6 +85,12 @@ REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'rest_framework_simplejwt.authentication.JWTAuthentication',
     ),
+    # Serve JSON only (SEC-08): the HTML browsable API is kept for local development only
+    'DEFAULT_RENDERER_CLASSES': (
+        ['rest_framework.renderers.JSONRenderer', 'rest_framework.renderers.BrowsableAPIRenderer']
+        if DEBUG else
+        ['rest_framework.renderers.JSONRenderer']
+    ),
     'DEFAULT_THROTTLE_CLASSES': [
         'rest_framework.throttling.AnonRateThrottle',
         'rest_framework.throttling.UserRateThrottle',
@@ -85,6 +100,8 @@ REST_FRAMEWORK = {
         'user': '2000/day',
         # The website's public contact and newsletter forms, per visitor
         'contact': '10/hour',
+        # Slows bulk account-exists probing at sign-up (SEC-06), per visitor
+        'signup': '20/hour',
     },
 }
 
@@ -160,8 +177,15 @@ CHANNEL_LAYERS = {
 #     },
 # }
 
-# CORS Configuration
-CORS_ALLOW_ALL_ORIGINS = True
+# CORS Configuration (SEC-04): only the real front-ends, not every origin.
+# Override with the CORS_ALLOWED_ORIGINS env var (comma-separated) to add preview/other deployments.
+CORS_ALLOWED_ORIGINS = env.list('CORS_ALLOWED_ORIGINS', default=[
+    "https://handworkexpert.vercel.app",
+    "https://handworkexpert.com",
+    "https://www.handworkexpert.com",
+])
+# Bearer tokens travel in the Authorization header, not cookies, so credentialed CORS stays off.
+CORS_ALLOW_CREDENTIALS = False
 
 CSRF_TRUSTED_ORIGINS = env.list('CSRF_TRUSTED_ORIGINS', default=[
     "https://atodapi.up.railway.app",
