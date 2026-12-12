@@ -32,6 +32,8 @@ INSTALLED_APPS = [
     'services',
     'rest_framework',
     'rest_framework_simplejwt',
+    # Lets sign-out revoke a refresh token (POST /api/token/blacklist/)
+    'rest_framework_simplejwt.token_blacklist',
     'corsheaders',
     'chat',
     'contact',
@@ -56,8 +58,14 @@ ROOT_URLCONF = 'setup.urls'
 
 # JWT Configuration
 SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(days=7),
-    'REFRESH_TOKEN_LIFETIME': timedelta(days=2),
+    # Short-lived access token; clients refresh it silently with the refresh token
+    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=15),
+    # Someone away for longer than this signs in again
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=1),
+    # Each refresh returns a new refresh token, so an active session keeps going.
+    # The old one isn't blacklisted: two browser tabs (or the mobile app) refreshing at once would sign each other out.
+    'ROTATE_REFRESH_TOKENS': True,
+    'BLACKLIST_AFTER_ROTATION': False,
     'TOKEN_OBTAIN_SERIALIZER': 'main.serializers.auth_serializer.MyTokenObtainPairSerializer',
     # Record each sign-in, so staff pages can show when someone last signed in
     'UPDATE_LAST_LOGIN': True,

@@ -27,7 +27,7 @@ from services.views.admin_marketplace import AdminOfferViewSet, AdminRequestView
 from services.views.marketplace import JobRequestViewSet, OfferViewSet
 from services.views.service import ServiceViewSet, ServiceSearchViewSet, CategoryViewSet, GetServices
 from services.views.job_process import ArtisanPaymentsView, BookArtisanViewSet, get_my_bookings, MyFilteredBookings, toggle_availability, get_today_bookings, pay_booking, verify_booking_payment, confirm_booking, cancel_booking, report_problem, pay_deposit, pay_balance, paystack_webhook, MaterialQuoteViewSet, ArtisanEarningsView, ArtisanEarningsFilterView
-from rest_framework_simplejwt.views import TokenRefreshView
+from rest_framework_simplejwt.views import TokenBlacklistView, TokenRefreshView
 
 def health_check(request):
     return JsonResponse({"status": "ok", "service": "User Artisan API", "version": "1.0"})
@@ -71,6 +71,8 @@ urlpatterns = [
     path("api/reset/password", ResetPassword.as_view(), name='reset-password'),
     path('signin/client', SignInUserView.as_view(), name='token_obtain_pair'),
     path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
+    # Sign-out: revokes the refresh token so it can't be used again
+    path('api/token/blacklist/', TokenBlacklistView.as_view(), name='token_blacklist'),
     path('api/get_services', GetServices.as_view(), name='get_services'),
     path('api/my_rating/<str:pk>', get_my_ratings, name='ratings'),
     path('api/my_bookings', get_my_bookings, name='user-bookings'),

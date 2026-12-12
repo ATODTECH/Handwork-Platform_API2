@@ -52,6 +52,32 @@ class ApiTestCase(APITestCase):
         return response.json()["data"]
 
 
+class SessionTokenTests(ApiTestCase):
+    """Short access tokens, a new refresh token on each refresh, and sign-out revoking it"""
+
+    def setUp(self):
+        make_user("tokens@example.com")
+        response = self.client.post("/signin/client", {"email": "tokens@example.com", "password": "Secret#123"})
+        self.tokens = self.data(response)
+
+    def test_access_token_is_short_lived(self):
+        from rest_framework_simplejwt.tokens import AccessToken
+
+        token = AccessToken(self.tokens["access"])
+        self.assertLessEqual(token["exp"] - token["iat"], 15 * 60)
+
+    def test_refresh_returns_a_new_refresh_token(self):
+        response = self.client.post("/api/token/refresh/", {"refresh": self.tokens["refresh"]})
+        self.assertEqual(response.status_code, 200)
+        body = self.data(response)
+        self.assertIn("access", body)
+        self.assertNotEqual(body["refresh"], self.tokens["refresh"])
+
+    def test_sign_out_revokes_the_refresh_token(self):
+        self.assertEqual(self.client.post("/api/token/blacklist/", {"refresh": self.tokens["refresh"]}).status_code, 200)
+        self.assertEqual(self.client.post("/api/token/refresh/", {"refresh": self.tokens["refresh"]}).status_code, 401)
+
+
 class ArtisanEndpointTests(ApiTestCase):
     def setUp(self):
         self.artisan = make_user(
