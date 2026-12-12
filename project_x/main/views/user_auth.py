@@ -1,5 +1,5 @@
 import logging
-import random
+import secrets
 import string
 from rest_framework import viewsets, permissions, response, status
 from rest_framework.viewsets import ViewSet
@@ -26,6 +26,60 @@ from main.emails import greeting, send_email
 from services.models.job_models import BookArtisan
 
 logger = logging.getLogger('main')
+
+
+# --- Abuse limits on the auth endpoints (SEC-01) ---
+# Only failed sign-ins count; a success clears the counter, so ordinary users never meet these.
+LOGIN_FAIL_LIMIT = 8            # wrong sign-ins for one email before a short cool-off
+LOGIN_FAIL_IP_LIMIT = 40       # a generous ceiling per address, so shared office/NAT networks are not caught
+LOGIN_FAIL_WINDOW = 5 * 60     # seconds a cool-off lasts
+OTP_MAX_ATTEMPTS = 5           # wrong reset codes before the code is thrown away
+OTP_TTL = 600                  # how long a reset code (and its attempt counter) live
+OTP_RESEND_COOLDOWN = 60       # seconds between reset-code emails for one address
+
+
+def _client_ip(request):
+    """The caller's address, honouring Railway's proxy header."""
+    forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.META.get("REMOTE_ADDR", "")
+
+
+def _bump(key, window):
+    """Increment a counter that expires `window` seconds after it is first set. Returns the new count."""
+    cache.add(key, 0, timeout=window)
+    try:
+        return cache.incr(key)
+    except ValueError:
+        # Expired between add and incr: start the window again
+        cache.set(key, 1, timeout=window)
+        return 1
+
+
+def _login_keys(email, ip):
+    return f"login_fail_email_{(email or '').strip().lower()}", (f"login_fail_ip_{ip}" if ip else None)
+
+
+def login_locked(email, ip):
+    email_key, ip_key = _login_keys(email, ip)
+    if email and cache.get(email_key, 0) >= LOGIN_FAIL_LIMIT:
+        return True
+    return bool(ip_key and cache.get(ip_key, 0) >= LOGIN_FAIL_IP_LIMIT)
+
+
+def record_login_failure(email, ip):
+    email_key, ip_key = _login_keys(email, ip)
+    if email:
+        _bump(email_key, LOGIN_FAIL_WINDOW)
+    if ip_key:
+        _bump(ip_key, LOGIN_FAIL_WINDOW)
+
+
+def clear_login_failures(email, ip):
+    email_key, _ = _login_keys(email, ip)
+    if email:
+        cache.delete(email_key)
 
 
 class SignUpUserView(viewsets.ModelViewSet):
@@ -93,9 +147,21 @@ class ForgotPasswordRequestOTP(APIView):
                 status=status.HTTP_200_OK
             )
 
-        otp = ''.join(random.choices(string.digits, k=6))
+        # Don't email a fresh code more than once per cool-off: stops inbox flooding.
+        # The neutral answer is unchanged, so this reveals nothing about the address.
+        cooldown_key = f"password_reset_cooldown_{email}"
+        if cache.get(cooldown_key):
+            return response.Response(
+                {"message": "If this email exists, an OTP has been sent."},
+                status=status.HTTP_200_OK
+            )
+
+        otp = ''.join(secrets.choice(string.digits) for _ in range(6))
         cache_key = f"password_reset_otp_{email}"
-        cache.set(cache_key, otp, timeout=600)
+        cache.set(cache_key, otp, timeout=OTP_TTL)
+        # A fresh code starts with a clean attempt count
+        cache.delete(f"password_reset_attempts_{email}")
+        cache.set(cooldown_key, True, timeout=OTP_RESEND_COOLDOWN)
 
         send_email(
             user.email,
@@ -123,6 +189,7 @@ class ForgotPasswordVerifyOTP(APIView):
             )
 
         cache_key = f"password_reset_otp_{email}"
+        attempts_key = f"password_reset_attempts_{email}"
         cached_otp = cache.get(cache_key)
 
         if not cached_otp:
@@ -132,12 +199,23 @@ class ForgotPasswordVerifyOTP(APIView):
             )
 
         if cached_otp != otp:
+            attempts = _bump(attempts_key, OTP_TTL)
+            # Too many wrong tries: throw the code away so it can't be guessed further
+            if attempts >= OTP_MAX_ATTEMPTS:
+                cache.delete(cache_key)
+                cache.delete(attempts_key)
+                logger.warning(f"Reset code invalidated after {attempts} wrong tries for {email}")
+                return response.Response(
+                    {"error": "Too many wrong codes. This code is no longer valid. Please request a new one."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             return response.Response(
                 {"error": "Invalid OTP."},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
         cache.delete(cache_key)
+        cache.delete(attempts_key)
         verified_key = f"password_reset_verified_{email}"
         cache.set(verified_key, True, timeout=600)
 
@@ -218,12 +296,30 @@ class SignInUserView(TokenObtainPairView):
     serializer_class = MyTokenObtainPairSerializer
 
     def post(self, request, *args, **kwargs):
-        response = super().post(request, *args, **kwargs)
-        if response.status_code == 200:
-            logger.info(f"User signed in: {request.data.get('email')}")
-        else:
-            logger.warning(f"Sign-in failed: {response.data}")
-        return response
+        email = request.data.get("email")
+        ip = _client_ip(request)
+
+        if login_locked(email, ip):
+            logger.warning(f"Sign-in temporarily locked for {email} / {ip}")
+            res = response.Response(
+                {"detail": "Too many sign-in attempts. Please wait a minute and try again."},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+            res["Retry-After"] = str(LOGIN_FAIL_WINDOW)
+            return res
+
+        # SimpleJWT raises on bad credentials, so a failure arrives here as an exception, not a non-200 response
+        try:
+            res = super().post(request, *args, **kwargs)
+        except Exception:
+            record_login_failure(email, ip)
+            logger.warning(f"Sign-in failed for {email}")
+            raise
+
+        if res.status_code == 200:
+            clear_login_failures(email, ip)
+            logger.info(f"User signed in: {email}")
+        return res
 
 
 class SignUpArtisanViewSet(viewsets.ModelViewSet):

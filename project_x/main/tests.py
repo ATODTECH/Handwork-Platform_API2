@@ -927,6 +927,71 @@ class EmailTests(ApiTestCase):
         self.assertEqual(mail.outbox, [])
 
 
+class AuthAbuseLimitTests(ApiTestCase):
+    """SEC-01: brute-force limits on sign-in and the password-reset code."""
+
+    def setUp(self):
+        cache.clear()
+        make_user("abuse@example.com")
+
+    def tearDown(self):
+        cache.clear()
+
+    def signin(self, password, ip="203.0.113.5"):
+        return self.client.post("/signin/client", {"email": "abuse@example.com", "password": password},
+                                HTTP_X_FORWARDED_FOR=ip)
+
+    def test_repeated_wrong_passwords_are_locked_out_then_good_password_too(self):
+        from main.views.user_auth import LOGIN_FAIL_LIMIT
+        for _ in range(LOGIN_FAIL_LIMIT):
+            self.assertEqual(self.signin("Wrong#123").status_code, 401)
+        # The lock is on the account for the window: even the right password is held off
+        locked = self.signin("Secret#123")
+        self.assertEqual(locked.status_code, 429)
+        self.assertIn("Retry-After", locked)
+
+    def test_a_success_clears_the_counter(self):
+        from main.views.user_auth import LOGIN_FAIL_LIMIT
+        for _ in range(LOGIN_FAIL_LIMIT - 1):
+            self.assertEqual(self.signin("Wrong#123").status_code, 401)
+        self.assertEqual(self.signin("Secret#123").status_code, 200)
+        # Counter reset, so a fresh wrong attempt is answered normally, not locked
+        self.assertEqual(self.signin("Wrong#123").status_code, 401)
+
+    @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend", EMAIL_IN_BACKGROUND=False)
+    def test_reset_code_is_invalidated_after_too_many_wrong_tries(self):
+        from main.views.user_auth import OTP_MAX_ATTEMPTS
+        self.client.post("/api/forgot-password/request-otp", {"email": "abuse@example.com"})
+        code = cache.get("password_reset_otp_abuse@example.com")
+        self.assertIsNotNone(code)
+        for _ in range(OTP_MAX_ATTEMPTS):
+            self.assertEqual(
+                self.client.post("/api/forgot-password/verify-otp",
+                                 {"email": "abuse@example.com", "otp": "000000"}).status_code, 400)
+        # Code thrown away; even the real code no longer works
+        self.assertIsNone(cache.get("password_reset_otp_abuse@example.com"))
+        self.assertEqual(
+            self.client.post("/api/forgot-password/verify-otp",
+                             {"email": "abuse@example.com", "otp": code}).status_code, 400)
+
+    @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend", EMAIL_IN_BACKGROUND=False)
+    def test_resend_cooldown_sends_only_one_code(self):
+        self.client.post("/api/forgot-password/request-otp", {"email": "abuse@example.com"})
+        self.client.post("/api/forgot-password/request-otp", {"email": "abuse@example.com"})
+        self.assertEqual(len(mail.outbox), 1)
+
+    @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend", EMAIL_IN_BACKGROUND=False)
+    def test_correct_code_still_verifies_after_a_couple_of_wrong_tries(self):
+        self.client.post("/api/forgot-password/request-otp", {"email": "abuse@example.com"})
+        code = cache.get("password_reset_otp_abuse@example.com")
+        self.assertEqual(
+            self.client.post("/api/forgot-password/verify-otp",
+                             {"email": "abuse@example.com", "otp": "000000"}).status_code, 400)
+        self.assertEqual(
+            self.client.post("/api/forgot-password/verify-otp",
+                             {"email": "abuse@example.com", "otp": code}).status_code, 200)
+
+
 class DeleteAccountTests(ApiTestCase):
     def setUp(self):
         self.customer = make_user("chi@example.com")
