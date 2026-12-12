@@ -12,6 +12,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 from rest_framework import serializers
 from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
+from rest_framework.throttling import ScopedRateThrottle
 from datetime import timedelta
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError
@@ -93,6 +94,13 @@ class SignUpUserView(viewsets.ModelViewSet):
         if self.action == "list":
             return [IsAdminUser()]
         return [IsSelfOrStaff()]
+
+    def get_throttles(self):
+        # Rate-limit sign-up so the "email already exists" reply can't be used to probe many addresses (SEC-06)
+        if self.action == "create":
+            self.throttle_scope = "signup"
+            return [ScopedRateThrottle()]
+        return super().get_throttles()
 
     def perform_create(self, serializer):
         user = serializer.save(role="USER")
@@ -338,6 +346,13 @@ class SignUpArtisanViewSet(viewsets.ModelViewSet):
         if self.action in ("create", "list", "retrieve"):
             return [AllowAny()]
         return [IsSelfOrStaff()]
+
+    def get_throttles(self):
+        # Same sign-up rate limit as customers (SEC-06)
+        if self.action == "create":
+            self.throttle_scope = "signup"
+            return [ScopedRateThrottle()]
+        return super().get_throttles()
 
     def get_serializer_class(self):
         return PublicArtisanSerializer if self.action == "list" else ArtisanSerializer
