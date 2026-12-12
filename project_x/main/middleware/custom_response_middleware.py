@@ -40,7 +40,12 @@ class CustomResponseMiddleware(MiddlewareMixin):
                 'data': safe_data
             }
 
-            return JsonResponse(custom_response, status=response.status_code)
+            new_response = JsonResponse(custom_response, status=response.status_code)
+            # Keep the standard rate-limit hint when a view (or throttle) sets it
+            retry_after = response.headers.get('Retry-After')
+            if retry_after:
+                new_response['Retry-After'] = retry_after
+            return new_response
 
         except Exception as e:
             # If middleware itself crashes, return the original response untouched
