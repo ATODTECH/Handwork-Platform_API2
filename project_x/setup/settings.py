@@ -179,10 +179,14 @@ CHANNEL_LAYERS = {
 
 # CORS Configuration (SEC-04): only the real front-ends, not every origin.
 # Override with the CORS_ALLOWED_ORIGINS env var (comma-separated) to add preview/other deployments.
+# localhost is included because the dev front-end runs against this (production) API; Bearer-token auth
+# means a localhost page still can't act for another user. Drop it once local dev uses a local API.
 CORS_ALLOWED_ORIGINS = env.list('CORS_ALLOWED_ORIGINS', default=[
     "https://handworkexpert.vercel.app",
     "https://handworkexpert.com",
     "https://www.handworkexpert.com",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
 ])
 # Bearer tokens travel in the Authorization header, not cookies, so credentialed CORS stays off.
 CORS_ALLOW_CREDENTIALS = False
