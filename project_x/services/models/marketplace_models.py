@@ -64,7 +64,7 @@ class JobRequest(models.Model):
     )
 
     customer = models.ForeignKey(User, on_delete=models.PROTECT, related_name="job_requests",
-                                 limit_choices_to={"role": "USER"})
+                                 limit_choices_to={"customer_since__isnull": False})
     category = models.ForeignKey(Category, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     services = models.ManyToManyField(Services, related_name="job_requests", blank=True)
     # A service we don't list yet, typed by the customer ("Pool cleaning"). With a category, it goes to providers
@@ -96,7 +96,7 @@ class JobRequest(models.Model):
     visibility = models.CharField(max_length=10, choices=VISIBILITY, default="PUBLIC")
     # A private request goes to this provider only (the "Request a quote" button on their profile)
     target_provider = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True,
-                                        related_name="private_requests", limit_choices_to={"role": "ARTISAN"})
+                                        related_name="private_requests", limit_choices_to={"artisan_since__isnull": False})
 
     status = models.CharField(max_length=10, choices=STATUS, default="DRAFT")
     published_at = models.DateTimeField(null=True, blank=True)
@@ -178,7 +178,7 @@ class Offer(models.Model):
 
     request = models.ForeignKey(JobRequest, on_delete=models.CASCADE, related_name="offers")
     provider = models.ForeignKey(User, on_delete=models.PROTECT, related_name="offers",
-                                 limit_choices_to={"role": "ARTISAN"})
+                                 limit_choices_to={"artisan_since__isnull": False})
     price = models.DecimalField(max_digits=12, decimal_places=2)
     currency = models.CharField(max_length=3, default="NGN")
     description = models.TextField()

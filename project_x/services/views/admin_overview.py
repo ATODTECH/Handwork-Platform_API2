@@ -9,6 +9,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAdminUser
 
 from main.models import Report, User
+from main.sides import customers_q
 from services.models.job_models import AdvanceRequest, BookArtisan, Transaction, Withdrawal
 
 LIST_LIMIT = 5
@@ -48,13 +49,13 @@ def admin_overview(request):
 
     earnings = Transaction.objects.filter(transaction_type="EARNING")
     held = BookArtisan.objects.filter(status__in=HELD_STATUSES, deposit_paid_at__isnull=True)
-    customers = User.objects.filter(role="USER", is_staff=False)
-    artisans = User.objects.filter(role="ARTISAN")
+    customers = User.objects.filter(customers_q())
+    artisans = User.objects.filter(artisan_since__isnull=False)
     bookings = BookArtisan.objects.all()
     pending_withdrawals = Withdrawal.objects.filter(status="PENDING")
 
     awaiting_review = (artisans.filter(onboardingComplete=True, verification_status="PENDING")
-                       .prefetch_related("skill_set__services").order_by("-date_joined"))
+                       .prefetch_related("skill_set__services").order_by("-artisan_since"))
     recent_bookings = (bookings.select_related("client", "artisan").prefetch_related("services")
                        .order_by("-created_at")[:LIST_LIMIT])
     recent_users = User.objects.filter(role__in=("USER", "ARTISAN"), is_staff=False).order_by("-date_joined")[:RECENT_USERS_LIMIT]
@@ -79,7 +80,7 @@ def admin_overview(request):
         },
         "customers": {
             "total": customers.count(),
-            "new_this_month": customers.filter(date_joined__gte=this_month).count(),
+            "new_this_month": customers.filter(customer_since__gte=this_month).count(),
         },
         "artisans": {
             "approved": artisans.filter(verification_status="APPROVED").count(),
@@ -104,7 +105,7 @@ def admin_overview(request):
             "services": [service.name for skill in artisan.skill_set.all() for service in skill.services.all()],
             "city": artisan.city,
             "state": artisan.state,
-            "submitted_at": artisan.date_joined,
+            "submitted_at": artisan.artisan_since,
         } for artisan in awaiting_review[:LIST_LIMIT]],
         "withdrawals_awaiting_approval": [{
             "id": withdrawal.id,
@@ -127,7 +128,9 @@ def admin_overview(request):
             "name": full_name(user),
             "email": user.email,
             "role": user.role,
-            "verification_status": user.verification_status if user.role == "ARTISAN" else None,
+            "customer_since": user.customer_since,
+            "artisan_since": user.artisan_since,
+            "verification_status": user.verification_status if user.artisan_since else None,
             "date_joined": user.date_joined,
         } for user in recent_users],
     })

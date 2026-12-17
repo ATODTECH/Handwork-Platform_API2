@@ -37,8 +37,8 @@ REQUEST_FILTERS = {
 }
 
 
-def notify(user, message):
-    Notification.objects.create(recipient=user, message=message, notification_type="BOOKING")
+def notify(user, message, side):
+    Notification.objects.create(recipient=user, message=message, side=side, notification_type="BOOKING")
 
 
 def staff_close_request(job_request, reason):
@@ -58,7 +58,7 @@ def staff_close_request(job_request, reason):
         offer.status = "REJECTED"
         offer.rejection_note = "The request was removed."
         offer.save(update_fields=["status", "rejection_note", "updated_at"])
-        notify(offer.provider, f"\"{job_request.title}\" was removed, so your offer is closed.")
+        notify(offer.provider, f"\"{job_request.title}\" was removed, so your offer is closed.", side="ARTISAN")
     return None
 
 
@@ -164,10 +164,10 @@ class AdminRequestViewSet(viewsets.ReadOnlyModelViewSet):
         for item in moved:
             if item.status == "OPEN":
                 notify(item.customer, f"We've listed \"{service.name}\" as a service, so providers who offer it can "
-                                      f"now find your request \"{item.title}\".")
+                                      f"now find your request \"{item.title}\".", side="USER")
                 for provider in matching_providers(item):
                     if not item.offers.filter(provider=provider).exists():
-                        notify(provider, f"New request near you: \"{item.title}\". Send an offer if you can do it.")
+                        notify(provider, f"New request near you: \"{item.title}\". Send an offer if you can do it.", side="ARTISAN")
         logger.info(f"{len(moved)} request(s) for \"{typed}\" moved to service {service.id} by {request.user.email}")
         return Response({"moved": len(moved), "service": {"id": service.id, "name": service.name},
                          "request": self.get_serializer(self.get_queryset().get(pk=job_request.pk)).data})
@@ -182,7 +182,7 @@ class AdminRequestViewSet(viewsets.ReadOnlyModelViewSet):
             problem = staff_close_request(job_request, reason)
             if problem:
                 return Response({"detail": problem}, status=status.HTTP_400_BAD_REQUEST)
-        notify(job_request.customer, f"Our team removed your request \"{job_request.title}\": {reason}")
+        notify(job_request.customer, f"Our team removed your request \"{job_request.title}\": {reason}", side="USER")
         logger.info(f"Request {job_request.id} closed by staff {request.user.email}: {reason}")
         return Response(self.get_serializer(self.get_queryset().get(pk=job_request.pk)).data)
 
@@ -204,7 +204,7 @@ class AdminOfferViewSet(mixins.RetrieveModelMixin, viewsets.GenericViewSet):
             if problem:
                 return Response({"detail": problem}, status=status.HTTP_400_BAD_REQUEST)
         offer = self.get_queryset().get(pk=offer.pk)
-        notify(offer.provider, f"Our team removed your offer on \"{offer.request.title}\": {reason}")
-        notify(offer.request.customer, f"An offer on \"{offer.request.title}\" was removed by our team.")
+        notify(offer.provider, f"Our team removed your offer on \"{offer.request.title}\": {reason}", side="ARTISAN")
+        notify(offer.request.customer, f"An offer on \"{offer.request.title}\" was removed by our team.", side="USER")
         logger.info(f"Offer {offer.id} withdrawn by staff {request.user.email}: {reason}")
         return Response(self.get_serializer(offer).data)

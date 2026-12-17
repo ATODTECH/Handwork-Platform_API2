@@ -12,13 +12,15 @@ from rest_framework.permissions import IsAdminUser
 from chat.messaging import CLOSED_STATUSES
 from main.emails import greeting, send_email
 from main.models import User
+from main.sides import customers_q
 from main.serializers.admin_serializers import AdminUserSerializer, RejectArtisanSerializer
 
 logger = logging.getLogger('main')
 
 USER_FILTERS = {
-    "customers": Q(role="USER", is_staff=False, is_active=True),
-    "artisans": Q(role="ARTISAN", is_staff=False, is_active=True),
+    "customers": customers_q() & Q(is_active=True),
+    "artisans": Q(artisan_since__isnull=False, is_staff=False, is_active=True),
+    "both": customers_q() & Q(artisan_since__isnull=False, is_active=True),
     "staff": Q(is_staff=True),
     "deactivated": Q(is_active=False, is_staff=False),
 }

@@ -40,8 +40,8 @@ ADVANCE_FILTERS = {
 }
 
 
-def notify(user, message):
-    Notification.objects.create(recipient=user, message=message, notification_type="PAYMENT")
+def notify(user, message, side):
+    Notification.objects.create(recipient=user, message=message, side=side, notification_type="PAYMENT")
 
 
 def bad_request(detail):
@@ -71,10 +71,11 @@ class AdvanceRequestViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
 
     def get_queryset(self):
         user = self.request.user
-        return AdvanceRequest.objects.filter(Q(artisan=user) | Q(booking__client=user)).select_related("withdrawal")
+        mine = Q(artisan=user) if user.side == "ARTISAN" else Q(booking__client=user)
+        return AdvanceRequest.objects.filter(mine).select_related("withdrawal")
 
     def create(self, request):
-        if request.user.role != "ARTISAN":
+        if request.user.side != "ARTISAN":
             return response.Response({"detail": "Only the artisan on a job can ask for an advance."}, status=status.HTTP_403_FORBIDDEN)
         serializer = RequestAdvanceSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -98,7 +99,7 @@ class AdvanceRequestViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
                 ]}, status=status.HTTP_400_BAD_REQUEST)
             advance = AdvanceRequest.objects.create(booking=booking, artisan=request.user, amount=amount, reason=reason)
             notify(booking.client, f"{request.user.first_name} asked for ₦{amount:,} of your job's payment upfront: \"{reason}\". "
-                                   f"Please confirm it's genuine or decline it in your bookings.")
+                                   f"Please confirm it's genuine or decline it in your bookings.", side="USER")
         logger.info(f"Advance {advance.id} of ₦{amount} requested on booking {booking.id} by {request.user.email}")
         return response.Response(self.get_serializer(advance).data, status=status.HTTP_201_CREATED)
 
@@ -111,7 +112,7 @@ class AdvanceRequestViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
             advance.status = "CANCELLED"
             advance.note = "Withdrawn by the artisan."
             advance.save(update_fields=["status", "note"])
-            notify(advance.booking.client, f"{advance.artisan.first_name} withdrew their request for a ₦{advance.amount:,} advance.")
+            notify(advance.booking.client, f"{advance.artisan.first_name} withdrew their request for a ₦{advance.amount:,} advance.", side="USER")
         return response.Response(self.get_serializer(advance).data)
 
     @action(detail=True, methods=["post"])
@@ -132,7 +133,7 @@ class AdvanceRequestViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
             advance.save(update_fields=["status", "customer_responded_at", "customer_acknowledgement",
                                         "customer_acknowledged_at"])
             notify(advance.artisan, f"{advance.booking.client.first_name} confirmed your request for a ₦{advance.amount:,} advance. "
-                                    f"Our team will release it shortly.")
+                                    f"Our team will release it shortly.", side="ARTISAN")
         logger.info(f"Advance {advance.id} confirmed by the customer")
         return response.Response(self.get_serializer(advance).data)
 
@@ -150,7 +151,7 @@ class AdvanceRequestViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
             advance.note = reason
             advance.save(update_fields=["status", "customer_responded_at", "note"])
             notify(advance.artisan, f"{advance.booking.client.first_name} declined your request for a ₦{advance.amount:,} advance."
-                                    + (f" Reason: {reason}" if reason else ""))
+                                    + (f" Reason: {reason}" if reason else ""), side="ARTISAN")
         return response.Response(self.get_serializer(advance).data)
 
 
@@ -220,12 +221,12 @@ class AdminAdvanceViewSet(viewsets.ReadOnlyModelViewSet):
             advance.save()
 
             notify(booking.client, f"We've released ₦{advance.amount:,} of your payment to {artisan.first_name} as the advance "
-                                   f"you confirmed. We're holding the rest until the job is done.")
+                                   f"you confirmed. We're holding the rest until the job is done.", side="USER")
             if withdrawal is None:
-                notify(artisan, f"Your ₦{advance.amount:,} advance has been added to your balance. You can withdraw it now.")
+                notify(artisan, f"Your ₦{advance.amount:,} advance has been added to your balance. You can withdraw it now.", side="ARTISAN")
             else:
                 notify(artisan, f"Your ₦{advance.amount:,} advance has been released and is on its way to your "
-                                f"{bank.name} account.")
+                                f"{bank.name} account.", side="ARTISAN")
 
         # The transfer goes outside the transaction; a refusal puts the money back in the wallet
         if withdrawal is not None:
@@ -247,8 +248,8 @@ class AdminAdvanceViewSet(viewsets.ReadOnlyModelViewSet):
             advance.reviewed_by = request.user
             advance.reviewed_at = timezone.now()
             advance.save(update_fields=["status", "note", "reviewed_by", "reviewed_at"])
-            notify(advance.artisan, f"Your request for a ₦{advance.amount:,} advance wasn't approved: {reason}")
+            notify(advance.artisan, f"Your request for a ₦{advance.amount:,} advance wasn't approved: {reason}", side="ARTISAN")
             notify(advance.booking.client, f"We didn't release the ₦{advance.amount:,} advance {advance.artisan.first_name} "
-                                           f"asked for. Your payment stays with us until the job is done.")
+                                           f"asked for. Your payment stays with us until the job is done.", side="USER")
         logger.info(f"Advance {advance.id} rejected by {request.user.email}")
         return response.Response(self.get_serializer(self.get_queryset().get(pk=advance.pk)).data)

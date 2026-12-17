@@ -1,8 +1,10 @@
+from main.contacts import contact_taken, email_taken, find_user_by_email, normalise_contact, normalise_email
 from main.models import User, Skill, BankDetails, OnboardingLevel, Rating, Notification
 from main.uploads import DOCUMENT_LABEL, document_type, image_type
 from main.paystack import PaystackError, bank_code_for, create_recipient, resolve_account
 from services.models.services_models import Services
 from rest_framework import serializers
+from rest_framework.validators import UniqueValidator
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.views import TokenObtainPairView
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -17,7 +19,39 @@ from django.utils import timezone
 logger = logging.getLogger('main')
 
 
-class UserSerializer(serializers.ModelSerializer):
+def email_taken_message(email, side, signing_up):
+    """Signing up again to get the other side is the usual reason, so say how to add it when they can"""
+    from main.sides import SIDE_LABELS, addable_sides
+    owner = find_user_by_email(email) if signing_up else None
+    if owner is not None and side in addable_sides(owner):
+        return f"You already have an account. Sign in to add {'an' if side == 'ARTISAN' else 'a'} {SIDE_LABELS[side]} side."
+    return "This email is already registered."
+
+
+class OwnContactsMixin:
+    """One account per email address and phone number, however they're written"""
+    side = None
+
+    def get_fields(self):
+        fields = super().get_fields()
+        # The checks below replace the exact-match ones DRF adds, which would answer first with a vaguer message
+        for name in {"email", "contact"} & set(fields):
+            fields[name].validators = [v for v in fields[name].validators if not isinstance(v, UniqueValidator)]
+        return fields
+
+    def validate_email(self, value):
+        if email_taken(value, exclude=self.instance):
+            raise serializers.ValidationError(email_taken_message(value, self.side, signing_up=self.instance is None))
+        return normalise_email(value)
+
+    def validate_contact(self, value):
+        if contact_taken(value, exclude=self.instance):
+            raise serializers.ValidationError("This phone number is already registered.")
+        return normalise_contact(value)
+
+
+class UserSerializer(OwnContactsMixin, serializers.ModelSerializer):
+    side = "USER"
     onboardingComplete = serializers.BooleanField(read_only=True)
     password = serializers.CharField(write_only=True, required=True)
 
@@ -35,14 +69,6 @@ class UserSerializer(serializers.ModelSerializer):
             # Profile updates can't change the password (that goes through the reset flow)
             fields.pop('password', None)
         return fields
-
-    def validate_email(self, value):
-        others = User.objects.filter(email=value)
-        if self.instance is not None:
-            others = others.exclude(pk=self.instance.pk)
-        if others.exists():
-            raise serializers.ValidationError("This email is already registered.")
-        return value
 
     def validate_password(self, value):
         if len(value) <= 5:
@@ -235,8 +261,9 @@ class BankDetailSerializer(serializers.ModelSerializer):
         return instance
 
 
-class ArtisanSerializer(serializers.ModelSerializer):
+class ArtisanSerializer(OwnContactsMixin, serializers.ModelSerializer):
     """The artisan's full record: only for the artisan themselves (and staff)."""
+    side = "ARTISAN"
     onboardingComplete = serializers.BooleanField(read_only=True)
     isAvailable = serializers.BooleanField(read_only=True)
     password = serializers.CharField(write_only=True, required=False)
@@ -258,13 +285,6 @@ class ArtisanSerializer(serializers.ModelSerializer):
         return fields
 
     def validate(self, attrs):
-        email = attrs.get("email")
-        if email:
-            others = User.objects.filter(email=email)
-            if self.instance is not None:
-                others = others.exclude(pk=self.instance.pk)
-            if others.exists():
-                raise serializers.ValidationError({"error": "Sorry this email is taken!"})
         if self.instance is None and not attrs.get("password"):
             raise serializers.ValidationError({"password": "This field is required."})
         return attrs
@@ -309,6 +329,8 @@ class ArtisanSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         representation = super().to_representation(instance)
+        # This is their artisan profile, whichever side they happen to be using
+        representation['role'] = "ARTISAN"
         representation['skill'] = self.get_artisan_skill(instance)
         representation['rating'] = self.get_artisan_rating(instance)
         representation['review_summary'] = review_summary(instance)
@@ -357,6 +379,38 @@ class OnboardingLevelSerializer(serializers.ModelSerializer):
         fields = ("level_1", "level_2", "level_3")
 
 
+def get_user_onboarding_level(user):
+    onboarding = OnboardingLevel.objects.filter(user=user).first()
+    return OnboardingLevelSerializer(onboarding).data if onboarding else []
+
+
+def session_for(user, side=None):
+    """
+    A signed-in session on one side of the account: the tokens, which carry the side, and what the apps need
+    to open the right dashboard. Without a side, the one last used.
+    """
+    from main.sides import CUSTOMER, addable_sides, usable_sides
+    side = side or user.side
+    refresh = MyTokenObtainPairSerializer.get_token(user)
+    # The access token copies it, and so does every token refreshed from this one
+    refresh["side"] = side
+    return {
+        "id": user.id,
+        "refresh": str(refresh),
+        "access": str(refresh.access_token),
+        "name": f"{user.first_name} {user.last_name}",
+        "role": side,
+        "sides": usable_sides(user),
+        "can_add": addable_sides(user),
+        "is_staff": user.is_staff,
+        "longitude": user.longitude,
+        "latitude": user.latitude,
+        # Only artisans have onboarding to finish
+        "onboardingComplete": side == CUSTOMER or user.onboardingComplete,
+        "onboarding_level": get_user_onboarding_level(user),
+    }
+
+
 class MyTokenObtainPairSerializer(TokenObtainPairSerializer):
     @classmethod
     def get_token(cls, user):
@@ -365,32 +419,9 @@ class MyTokenObtainPairSerializer(TokenObtainPairSerializer):
         return token
 
     def validate(self, attrs):
-        data = super().validate(attrs)
-        user_id = self.user.id
-        refresh = self.get_token(self.user)
-        onboarding_data = self.get_user_onboarding_level(self.user)
-
-        data.update({
-            "id": user_id,
-            "refresh": str(refresh),
-            "access": str(refresh.access_token),
-            "name": f"{self.user.first_name} {self.user.last_name}",
-            "role": self.user.role,
-            "is_staff": self.user.is_staff,
-            "longitude": self.user.longitude,
-            "latitude": self.user.latitude,
-            "onboardingComplete": self.user.onboardingComplete,
-            "onboarding_level": onboarding_data
-        })
-
-        return data
-
-    def get_user_onboarding_level(self, user):
-        try:
-            onboarding = OnboardingLevel.objects.get(user=user)
-        except OnboardingLevel.DoesNotExist:
-            return []
-        return OnboardingLevelSerializer(onboarding).data
+        # Checks the password, refuses deactivated accounts and records the sign-in
+        super().validate(attrs)
+        return session_for(self.user)
 
 
 # Bookings a customer can review: released to the artisan (old deposit bookings end at "Paid in Full")
@@ -459,6 +490,8 @@ class RatingSerializers(serializers.ModelSerializer):
             raise serializers.ValidationError("You can only review your own jobs.")
         if booking.status not in REVIEWABLE_STATUSES or booking.artisan_id is None:
             raise serializers.ValidationError("You can review a job once it's done and the artisan has been paid.")
+        if booking.artisan_id == request.user.pk:
+            raise serializers.ValidationError("You can't review yourself.")
         if Rating.objects.filter(booking=booking).exists():
             raise serializers.ValidationError("You've already reviewed this job.")
         return booking

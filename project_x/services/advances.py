@@ -69,6 +69,7 @@ def cancel_open_advances(booking, note, notify_artisan=None):
         if notify_artisan:
             Notification.objects.create(
                 recipient=advance.artisan,
+                side="ARTISAN",
                 message=f"Your advance request of ₦{advance.amount:,} was closed: {notify_artisan}",
                 notification_type="PAYMENT",
             )

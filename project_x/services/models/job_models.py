@@ -27,8 +27,8 @@ class BookArtisan(models.Model):
         ("Released", "Released"),
         ("Paid in Full", "Paid in Full"),
     )
-    client = models.ForeignKey(User, on_delete=models.DO_NOTHING, limit_choices_to={'role': 'USER'},related_name='job_owner')
-    artisan = models.ForeignKey(User, on_delete=models.DO_NOTHING, limit_choices_to={'role': 'ARTISAN'}, null=True)
+    client = models.ForeignKey(User, on_delete=models.DO_NOTHING, limit_choices_to={'customer_since__isnull': False},related_name='job_owner')
+    artisan = models.ForeignKey(User, on_delete=models.DO_NOTHING, limit_choices_to={'artisan_since__isnull': False}, null=True)
     services = models.ManyToManyField(Services, related_name="booked_service")
     # From a request for a service we don't list yet ("Pool cleaning"); shown in place of the services
     custom_service = models.CharField(max_length=80, blank=True, default="")
@@ -84,6 +84,12 @@ class BookArtisan(models.Model):
     
     DEPOSIT_PERCENTAGE = Decimal('70')
 
+    class Meta:
+        constraints = [
+            # One account can have both sides, but nobody books themselves
+            models.CheckConstraint(check=~models.Q(client=models.F('artisan')), name='booking_is_not_with_yourself'),
+        ]
+
     def save(self, *args, **kwargs):
         if self.agreed_amount and self.agreed_amount > 0:
             percentage = self.DEPOSIT_PERCENTAGE / Decimal('100')
@@ -100,7 +106,7 @@ class MaterialQuote(models.Model):
     artisan = models.ForeignKey(
         User,
         on_delete=models.CASCADE,
-        limit_choices_to={'role': 'ARTISAN'},
+        limit_choices_to={'artisan_since__isnull': False},
         related_name='material_quotes'
     )
     job_title = models.CharField(max_length=255)

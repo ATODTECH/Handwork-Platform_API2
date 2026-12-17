@@ -3,6 +3,7 @@ from rest_framework import response, status, views
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
 from main.permissions import IsStaffOrReadOnly
+from main.sides import artisans_q
 from main.serializers.auth_serializers import PublicArtisanSerializer
 from . import (
     # Serializers
@@ -47,8 +48,8 @@ class ServiceSearchViewSet(ViewSet):
                 "name": services.name,
                 "artisans": PublicArtisanSerializer(
                     User.objects.filter(
-                        skill__services=services, verification_status="APPROVED", is_active=True
-                    ).distinct(),
+                        artisans_q(), skill__services=services, verification_status="APPROVED", is_active=True
+                    ).exclude(pk=request.user.pk).distinct(),
                     many=True,
                 ).data
             }

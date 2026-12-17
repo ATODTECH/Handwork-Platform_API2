@@ -1070,7 +1070,7 @@ class AdminUserTests(ApiTestCase):
 
     def test_lists_by_type_with_booking_counts_and_no_id_numbers(self):
         self.client.force_authenticate(self.staff)
-        self.assertEqual(self.data(self.client.get("/api/admin/users/counts")), {"customers": 1, "artisans": 1, "staff": 1, "deactivated": 1})
+        self.assertEqual(self.data(self.client.get("/api/admin/users/counts")), {"customers": 1, "artisans": 1, "both": 0, "staff": 1, "deactivated": 1})
         customers = self.data(self.client.get("/api/admin/users?status=customers"))
         self.assertEqual([user["email"] for user in customers], ["chi@example.com"])
         self.assertEqual((customers[0]["bookings"], customers[0]["open_bookings"]), (2, 1))

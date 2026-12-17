@@ -4,14 +4,14 @@ class IsArtisanPermission(permissions.BasePermission):
     message = 'You do not have the permissions to perform this action'
     
     def has_permission(self, request, view):
-        return bool(request.user and request.user.is_authenticated and request.user.role == 'ARTISAN')
+        return bool(request.user and request.user.is_authenticated and request.user.side == 'ARTISAN')
     
 
 class IsUserPermission(permissions.BasePermission):
     message = 'You do not have the permissions to perform this action'
     
     def has_permission(self, request, view):
-        return bool(request.user and request.user.is_authenticated and request.user.role == 'USER')
+        return bool(request.user and request.user.is_authenticated and request.user.side == 'USER')
 
 class IsSelfOrStaff(permissions.BasePermission):
     """Object-level: a user may only read or change their own account (staff may manage any)."""

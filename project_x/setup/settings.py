@@ -83,7 +83,8 @@ SIMPLE_JWT = {
 # REST Framework Configuration
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        # Also reads which side of the account the token is for (main/sides.py)
+        'main.authentication.SideJWTAuthentication',
     ),
     # Serve JSON only (SEC-08): the HTML browsable API is kept for local development only
     'DEFAULT_RENDERER_CLASSES': (
@@ -227,6 +228,11 @@ CORS_ALLOW_HEADERS = [
     'x-csrftoken',
     'x-requested-with',
 ]
+
+# One login with a customer side, an artisan side, or both (main/sides.py). Off: everyone has only the side they
+# joined with. DUAL_ACCOUNTS_EMAILS (comma-separated) turns it on for test accounts while it's off for everyone else.
+DUAL_ACCOUNTS_ENABLED = env.bool('DUAL_ACCOUNTS_ENABLED', default=False)
+DUAL_ACCOUNTS_EMAILS = env.list('DUAL_ACCOUNTS_EMAILS', default=[])
 
 # Password Validation
 AUTH_PASSWORD_VALIDATORS = [

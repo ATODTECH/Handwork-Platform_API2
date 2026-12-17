@@ -23,7 +23,10 @@ import re
 from django.shortcuts import get_object_or_404
 from django.http import Http404
 from chat.messaging import CLOSED_STATUSES
+from main.contacts import find_user_by_email, normalise_email
 from main.emails import greeting, send_email
+from main.reauth import password_problem
+from main.sides import artisans_q, notification_q
 from services.models.job_models import BookArtisan
 
 logger = logging.getLogger('main')
@@ -151,15 +154,14 @@ class ForgotPasswordRequestOTP(APIView):
     permission_classes = []
 
     def post(self, request):
-        email = request.data.get('email')
+        email = normalise_email(request.data.get('email'))
         if not email:
             return response.Response(
                 {"error": "Email is required."},
                 status=status.HTTP_400_BAD_REQUEST
             )
-        try:
-            user = User.objects.get(email=email)
-        except User.DoesNotExist:
+        user = find_user_by_email(request.data.get('email'))
+        if user is None:
             return response.Response(
                 {"message": "If this email exists, an OTP has been sent."},
                 status=status.HTTP_200_OK
@@ -197,7 +199,7 @@ class ForgotPasswordVerifyOTP(APIView):
     permission_classes = []
 
     def post(self, request):
-        email = request.data.get('email')
+        email = normalise_email(request.data.get('email'))
         otp = request.data.get('otp')
 
         if not email or not otp:
@@ -248,7 +250,7 @@ class ResetPassword(APIView):
     permission_classes = []
 
     def post(self, request):
-        email = request.data.get('email')
+        email = normalise_email(request.data.get('email'))
         new_password = request.data.get('new_password')
 
         if not email or not new_password:
@@ -265,9 +267,8 @@ class ResetPassword(APIView):
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        try:
-            user = User.objects.get(email=email)
-        except User.DoesNotExist:
+        user = find_user_by_email(request.data.get('email'))
+        if user is None:
             logger.error(f"Password reset failed: User not found for email {email}")
             return response.Response(
                 {"error": "User not found."},
@@ -345,12 +346,15 @@ class SignUpArtisanViewSet(viewsets.ModelViewSet):
     Artisan sign-up and profiles. Anyone may browse artisans, but only the public profile;
     the full record (contact details, ID numbers, documents) is for the artisan themselves.
     """
-    queryset = User.objects.filter(role="ARTISAN")
+    queryset = User.objects.all()
 
     def get_queryset(self):
-        queryset = super().get_queryset()
-        # Customers only ever find artisans staff have approved
-        return queryset.filter(verification_status="APPROVED", is_active=True) if self.action == "list" else queryset
+        queryset = super().get_queryset().filter(artisans_q())
+        if self.action != "list":
+            return queryset
+        # Customers only ever find artisans staff have approved, and never themselves
+        queryset = queryset.filter(verification_status="APPROVED", is_active=True)
+        return queryset.exclude(pk=self.request.user.pk) if self.request.user.is_authenticated else queryset
 
     def get_permissions(self):
         if self.action in ("create", "list", "retrieve"):
@@ -393,6 +397,7 @@ class SkillViewSet(ViewSet):
             skill = serializer.save()
             Notification.objects.create(
                 recipient=request.user,
+                side='ARTISAN',
                 message=f"New skill '{skill.description}' added to your profile.",
                 notification_type='SKILL'
             )
@@ -429,11 +434,16 @@ class BankDetailViewSet(ViewSet):
         return BankDetails.objects.select_related("artisan").filter(artisan=self.request.user)
 
     def create(self, request):
+        # Setting up as an artisan doesn't need it; there's no money to send anywhere yet
+        problem = password_problem(request) if request.user.onboardingComplete else None
+        if problem:
+            return problem
         serializer = BankDetailSerializer(data=request.data, context={'request': request})
         if serializer.is_valid():
             bank_detail = serializer.save()
             Notification.objects.create(
                 recipient=request.user,
+                side='ARTISAN',
                 message=f"Bank details for account '{bank_detail.account_number}' added.",
                 notification_type='BANK_DETAILS'
             )
@@ -456,11 +466,15 @@ class BankDetailViewSet(ViewSet):
                 {"detail": "Bank detail not found."},
                 status=status.HTTP_404_NOT_FOUND,
             )
+        problem = password_problem(request)
+        if problem:
+            return problem
         serializer = BankDetailSerializer(bank_detail, data=request.data, partial=True, context={'request': request})
         if serializer.is_valid():
             bank_detail = serializer.save()
             Notification.objects.create(
                 recipient=request.user,
+                side='ARTISAN',
                 message=f"Bank details for account '{bank_detail.account_number}' updated.",
                 notification_type='BANK_DETAILS'
             )
@@ -503,6 +517,7 @@ class RatingViewSet(viewsets.ModelViewSet):
         rating = serializer.save(client=self.request.user, artisan=booking.artisan)
         Notification.objects.create(
             recipient=rating.artisan,
+            side='ARTISAN',
             message=f"{rating.client.first_name} left you a {rating.star}-star review. You can reply to it.",
             notification_type='RATING'
         )
@@ -534,6 +549,7 @@ class RatingViewSet(viewsets.ModelViewSet):
         if first_reply:
             Notification.objects.create(
                 recipient=rating.client,
+                side='USER',
                 message=f"{rating.artisan.first_name} replied to your review.",
                 notification_type='RATING'
             )
@@ -545,7 +561,7 @@ class NotificationViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        return Notification.objects.filter(recipient=self.request.user)
+        return Notification.objects.filter(notification_q(self.request.user.side), recipient=self.request.user)
 
     def perform_create(self, serializer):
         serializer.save(recipient=self.request.user)

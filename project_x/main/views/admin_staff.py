@@ -16,6 +16,7 @@ from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 
 from main.emails import greeting, send_email
+from main.contacts import contact_taken, email_taken, normalise_contact
 from main.models import User
 from main.permissions import STAFF_ADMIN, STAFF_SUPPORT, IsStaffAdmin, has_superuser, staff_role
 
@@ -85,14 +86,14 @@ class NewStaffSerializer(serializers.Serializer):
 
     def validate_email(self, email):
         email = email.strip().lower()
-        if User.objects.filter(email__iexact=email).exists():
+        if email_taken(email):
             raise serializers.ValidationError("An account with this email already exists.")
         return email
 
     def validate_contact(self, contact):
-        if User.objects.filter(contact=contact).exists():
+        if contact_taken(contact):
             raise serializers.ValidationError("An account with this phone number already exists.")
-        return contact
+        return normalise_contact(contact)
 
 
 class RoleSerializer(serializers.Serializer):

@@ -94,7 +94,7 @@ def provider_summary(provider):
         "average_rating": reviews["average"],
         "review_count": reviews["count"],
         "completed_jobs": BookArtisan.objects.filter(artisan=provider, status__in=("Released", "Paid in Full")).count(),
-        "member_since": provider.date_joined.date().isoformat(),
+        "member_since": (provider.artisan_since or provider.date_joined).date().isoformat(),
         "services": [service.name for service in skill.services.all()] if skill else [],
         "work_photos": photos,
         "charges": {"lowest": str(skill.base_charge), "highest": str(skill.cap_charge)} if skill else None,
@@ -191,8 +191,10 @@ class JobRequestSerializer(serializers.ModelSerializer):
         return deadline
 
     def validate_target_provider(self, provider):
-        if provider and (provider.role != "ARTISAN" or provider.verification_status != "APPROVED" or not provider.is_active):
+        if provider and (not provider.has_artisan_side or provider.verification_status != "APPROVED" or not provider.is_active):
             raise serializers.ValidationError("This provider isn't taking requests.")
+        if provider and provider.pk == self.context["request"].user.pk:
+            raise serializers.ValidationError("You can't send a request to yourself.")
         return provider
 
     def validate(self, attrs):
@@ -396,7 +398,7 @@ class ProviderRequestSerializer(serializers.ModelSerializer):
 
     def get_customer(self, job_request):
         customer = job_request.customer
-        return {"first_name": customer.first_name, "member_since": customer.date_joined.date().isoformat()}
+        return {"first_name": customer.first_name, "member_since": (customer.customer_since or customer.date_joined).date().isoformat()}
 
     def get_attachments(self, job_request):
         attachments = job_request.attachments.all()

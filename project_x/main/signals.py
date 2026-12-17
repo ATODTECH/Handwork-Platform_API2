@@ -9,7 +9,7 @@ logger = logging.getLogger(__name__)
 
 @receiver(post_save, sender=BankDetails)
 def mark_onboarding(sender, instance, created, **kwargs):
-    if created and instance.artisan.role == "ARTISAN" and not instance.artisan.onboardingComplete:
+    if created and instance.artisan.artisan_since and not instance.artisan.onboardingComplete:
         artisan_id = instance.artisan.id
         user = get_object_or_404(User, id=artisan_id)
         user.onboardingComplete = True

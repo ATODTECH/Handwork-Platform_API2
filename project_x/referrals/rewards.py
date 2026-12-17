@@ -5,6 +5,7 @@ from decimal import Decimal
 from django.utils import timezone
 
 from main.models import Notification
+from main.sides import usable_sides
 from referrals.models import Referral, ReferralCode, ReferralReward
 
 logger = logging.getLogger("services")
@@ -13,14 +14,15 @@ CENT = Decimal("0.01")
 
 
 def link_referral(user, code):
-    """Records who referred a new account. Only customer→customer and artisan→artisan count."""
+    """Records who referred a new account. Only customer→customer and artisan→artisan count,
+    and only when signing up: adding a second side to an account never does."""
     code = (code or "").strip().upper()
     if not code:
         return None
     owner = ReferralCode.objects.select_related("user").filter(code=code).first()
     if owner is None or owner.user_id == user.pk or not owner.user.is_active:
         return None
-    if owner.user.role != user.role or Referral.objects.filter(referred=user).exists():
+    if user.role not in usable_sides(owner.user) or Referral.objects.filter(referred=user).exists():
         return None
     referral = Referral.objects.create(referrer=owner.user, referred=user, role=user.role)
     logger.info(f"Referral: {user.email} signed up with {owner.user.email}'s code")
@@ -33,7 +35,7 @@ def _qualify(referral, booking, kind, message):
     referral.qualified_at = timezone.now()
     referral.save(update_fields=["status", "qualifying_booking", "qualified_at"])
     ReferralReward.objects.create(owner=referral.referrer, referral=referral, kind=kind)
-    Notification.objects.create(recipient=referral.referrer, notification_type="PAYMENT", message=message)
+    Notification.objects.create(recipient=referral.referrer, side=referral.role, notification_type="PAYMENT", message=message)
     logger.info(f"Referral {referral.id} qualified on booking {booking.id}: {kind} for {referral.referrer.email}")
 
 

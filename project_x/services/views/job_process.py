@@ -44,20 +44,21 @@ ARTISAN_TRANSITIONS = {
 }
 
 
+def my_bookings(user):
+    """The bookings of the side in use: jobs they booked as a customer, or were booked for as an artisan"""
+    return BookArtisan.objects.filter(artisan=user) if user.side == 'ARTISAN' else BookArtisan.objects.filter(client=user)
+
+
 class BookArtisanViewSet(viewsets.ModelViewSet):
     queryset = BookArtisan.objects.select_related('client', 'artisan').prefetch_related('services')
     serializer_class = ArtisanBookingSerializers
 
     def get_queryset(self):
         user = self.request.user
-        if user.role == 'ARTISAN':
-            return BookArtisan.objects.filter(artisan=user)
-        elif user.role == 'USER':
-            return BookArtisan.objects.filter(client=user)
-        return BookArtisan.objects.none()
+        return my_bookings(user) if user.is_authenticated else BookArtisan.objects.none()
 
     def create(self, request, *args, **kwargs):
-        if not request.user.is_authenticated or request.user.role != 'USER':
+        if not request.user.is_authenticated or request.user.side != 'USER':
             return response.Response(
                 {"detail": "Only customers can book artisans."}, status=status.HTTP_403_FORBIDDEN
             )
@@ -66,12 +67,14 @@ class BookArtisanViewSet(viewsets.ModelViewSet):
             booking = serializer.save(client=request.user)
             Notification.objects.create(
                 recipient=booking.client,
+                side='USER',
                 message=f"Your booking for {', '.join(service.name for service in booking.services.all())} has been created and is pending.",
                 notification_type='BOOKING'
             )
             if booking.artisan:
                 Notification.objects.create(
                     recipient=booking.artisan,
+                    side='ARTISAN',
                     message=f"You have a new booking request from {booking.client.first_name} {booking.client.last_name} for {', '.join(service.name for service in booking.services.all())}.",
                     notification_type='BOOKING'
                 )
@@ -132,6 +135,7 @@ class BookArtisanViewSet(viewsets.ModelViewSet):
                             if updated_booking.agreed_amount > updated_booking.budget else "")
             Notification.objects.create(
                 recipient=updated_booking.client,
+                side='USER',
                 message=f"{booking.artisan.first_name} accepted your booking for ₦{updated_booking.agreed_amount:,}{above_budget}. "
                         f"Pay to confirm it, or cancel if the price doesn't work for you.",
                 notification_type='PAYMENT'
@@ -139,18 +143,21 @@ class BookArtisanViewSet(viewsets.ModelViewSet):
         elif new_status == "Declined":
             Notification.objects.create(
                 recipient=updated_booking.client,
+                side='USER',
                 message=f"{booking.artisan.first_name} can't take your booking. You can book another artisan.",
                 notification_type='BOOKING'
             )
         elif new_status == "In Progress":
             Notification.objects.create(
                 recipient=updated_booking.client,
+                side='USER',
                 message="The artisan has started working on your job.",
                 notification_type='BOOKING'
             )
         elif new_status == "Completed" and updated_booking.deposit_paid_at:
             Notification.objects.create(
                 recipient=updated_booking.client,
+                side='USER',
                 message=f"The job has been marked as completed by the artisan. "
                         f"Please pay the balance of ₦{updated_booking.balance_amount:,} to release funds.",
                 notification_type='PAYMENT'
@@ -158,6 +165,7 @@ class BookArtisanViewSet(viewsets.ModelViewSet):
         elif new_status == "Completed":
             Notification.objects.create(
                 recipient=updated_booking.client,
+                side='USER',
                 message=f"{booking.artisan.first_name} has marked your job as done. Please confirm it so we can pay them. "
                         f"If there's a problem, contact support within {RELEASE_AFTER_HOURS} hours.",
                 notification_type='BOOKING'
@@ -173,7 +181,7 @@ class BookArtisanViewSet(viewsets.ModelViewSet):
 @permission_classes([IsAuthenticated])
 def get_my_bookings(request):
     user = request.user
-    bookings = BookArtisan.objects.filter(Q(client=user) | Q(artisan=user))
+    bookings = my_bookings(user)
     if not bookings.exists():
         return response.Response({"message": "No bookings found."}, status=status.HTTP_404_NOT_FOUND)
     serialized_data = ArtisanBookingSerializers(bookings, many=True, context={"request": request}).data
@@ -189,10 +197,7 @@ class MyFilteredBookings(viewsets.ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
-        bookings = BookArtisan.objects.filter(
-            Q(status="Pending"),
-            Q(client=user) | Q(artisan=user)
-        ).select_related("client", "artisan").prefetch_related("services")
+        bookings = my_bookings(user).filter(status="Pending").select_related("client", "artisan").prefetch_related("services")
         logger.info(f"Pending bookings retrieved for user {user.email}")
         return bookings
 
@@ -205,8 +210,7 @@ class MyFilteredBookings(viewsets.ModelViewSet):
 
         try:
             if schedule_filter is not None and schedule_filter.lower() == "today":
-                bookings = BookArtisan.objects.filter(
-                    Q(client=user) | Q(artisan=user),
+                bookings = my_bookings(user).filter(
                     scheduled_date=date_today
                 )
                 if bookings.exists():
@@ -220,8 +224,7 @@ class MyFilteredBookings(viewsets.ModelViewSet):
                 )
 
             if booking_id:
-                booking = BookArtisan.objects.filter(
-                    Q(client=user) | Q(artisan=user),
+                booking = my_bookings(user).filter(
                     id=booking_id
                 ).first()
                 if booking:
@@ -236,8 +239,7 @@ class MyFilteredBookings(viewsets.ModelViewSet):
 
             # fallback — return the pk-based booking
             if pk:
-                booking = BookArtisan.objects.filter(
-                    Q(client=user) | Q(artisan=user),
+                booking = my_bookings(user).filter(
                     id=pk
                 ).first()
                 if booking:
@@ -282,6 +284,7 @@ def toggle_availability(request):
         artisan.save()
         Notification.objects.create(
             recipient=artisan,
+            side='ARTISAN',
             message=f"Your availability has been set to {'available' if availability else 'unavailable'}.",
             notification_type='AVAILABILITY'
         )
@@ -302,8 +305,7 @@ def get_today_bookings(request):
 
     try:
         if schedule_filter is not None and schedule_filter.lower() == "today":
-            bookings = BookArtisan.objects.filter(
-                Q(client=user) | Q(artisan=user),
+            bookings = my_bookings(user).filter(
                 scheduled_date=date_today
             )
             if bookings.exists():
@@ -316,8 +318,7 @@ def get_today_bookings(request):
             )
 
         if booking_id:
-            booking = BookArtisan.objects.filter(
-                Q(client=user) | Q(artisan=user),
+            booking = my_bookings(user).filter(
                 id=booking_id
             ).first()
             if booking:
@@ -451,6 +452,7 @@ def release_booking(booking, *, automatic=False, client_message=None):
     advanced = advanced_total(booking)
     Notification.objects.create(
         recipient=booking.artisan,
+        side='ARTISAN',
         message=f"₦{net_amount:,} for your job with {booking.client.first_name} has been added to your earnings"
                 + (f" (the rest after your ₦{advanced:,} advance)." if advanced else "."),
         notification_type="PAYMENT"
@@ -460,7 +462,7 @@ def release_booking(booking, *, automatic=False, client_message=None):
             f"We've paid {booking.artisan.first_name} for your job, as {RELEASE_AFTER_HOURS} hours passed without a problem reported."
             if automatic else f"Thanks for confirming. We've paid {booking.artisan.first_name} for your job."
         )
-    Notification.objects.create(recipient=booking.client, message=client_message, notification_type="PAYMENT")
+    Notification.objects.create(recipient=booking.client, side='USER', message=client_message, notification_type="PAYMENT")
 
 
 def record_payment(reference, amount_kobo):
@@ -518,8 +520,8 @@ def record_payment(reference, amount_kobo):
             client_message = "Balance payment successful. Thank you!"
         booking.save()
 
-        Notification.objects.create(recipient=booking.artisan, message=artisan_message, notification_type="PAYMENT")
-        Notification.objects.create(recipient=booking.client, message=client_message, notification_type="PAYMENT")
+        Notification.objects.create(recipient=booking.artisan, side='ARTISAN', message=artisan_message, notification_type="PAYMENT")
+        Notification.objects.create(recipient=booking.client, side='USER', message=client_message, notification_type="PAYMENT")
         logger.info(f"Payment {reference} applied: booking {booking.id} is now {booking.status}")
         return booking
 
@@ -622,6 +624,7 @@ def cancel_booking(request, pk):
             what = f"declined your price of ₦{booking.agreed_amount:,} and cancelled" if declined_price else "cancelled"
             Notification.objects.create(
                 recipient=booking.artisan,
+                side='ARTISAN',
                 message=f"{booking.client.first_name} {what} their booking.{f' Reason: {reason}' if reason else ''}",
                 notification_type='BOOKING'
             )
@@ -656,12 +659,14 @@ def report_problem(request, pk):
         cancel_open_advances(booking, "The customer reported a problem.")
         Notification.objects.create(
             recipient=booking.client,
+            side='USER',
             message="Thanks for letting us know. We're holding your payment and our team will contact you shortly.",
             notification_type='BOOKING'
         )
         if booking.artisan:
             Notification.objects.create(
                 recipient=booking.artisan,
+                side='ARTISAN',
                 message=f"{booking.client.first_name} reported a problem with their job. We're holding the payment "
                         f"while our team looks into it, and will contact you.",
                 notification_type='BOOKING'
@@ -781,9 +786,9 @@ class MaterialQuoteViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
-        if user.role == 'ARTISAN':
+        if user.side == 'ARTISAN':
             return MaterialQuote.objects.filter(artisan=user)
-        elif user.is_staff or user.role == 'ADMIN':
+        elif user.is_staff:
             return MaterialQuote.objects.all()
         return MaterialQuote.objects.none()
 
@@ -791,6 +796,7 @@ class MaterialQuoteViewSet(viewsets.ModelViewSet):
         quote = serializer.save(artisan=self.request.user)
         Notification.objects.create(
             recipient=quote.booking.client,
+            side='USER',
             message=f"The artisan has requested ₦{quote.total_cost:,} for materials on your job: {quote.job_title}.",
             notification_type='MATERIAL_REQUEST'
         )
@@ -826,7 +832,7 @@ class ArtisanEarningsView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        if request.user.role != 'ARTISAN':
+        if request.user.side != 'ARTISAN':
             return Response({"detail": "Artisan only"}, status=403)
 
         artisan = request.user
@@ -878,7 +884,7 @@ class ArtisanPaymentsView(APIView):
 
     def get(self, request):
         try:
-            if request.user.role != 'ARTISAN':
+            if request.user.side != 'ARTISAN':
                 return Response({"detail": "Artisan only"}, status=403)
 
             recent = BookArtisan.objects.filter(
@@ -955,7 +961,7 @@ class ArtisanEarningsFilterView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        if request.user.role != 'ARTISAN':
+        if request.user.side != 'ARTISAN':
             return Response({"detail": "Artisan only"}, status=403)
 
         artisan = request.user

@@ -39,10 +39,16 @@ def group_name(booking_id):
     return f"chat_{booking_id}"
 
 
+def sender_side(message):
+    """Whether the customer ("USER") or the artisan wrote it. Their account may have both sides, so ask the conversation."""
+    artisan_id = message.provider_id or (message.booking.artisan_id if message.booking_id else None)
+    return "ARTISAN" if message.sender_id == artisan_id else "USER"
+
+
 def sender_name(message):
     """Before a booking, a provider only learns the customer's first name"""
     sender = message.sender
-    if message.booking_id is None and getattr(sender, 'role', None) == "USER":
+    if message.booking_id is None and sender_side(message) == "USER":
         return sender.first_name
     return sender.get_full_name() or sender.email
 
@@ -61,7 +67,7 @@ def message_payload(message):
         'id': str(message.id),
         'sender': str(sender.id),
         'sender_name': sender_name(message),
-        'sender_role': getattr(sender, 'role', 'UNKNOWN'),
+        'sender_role': sender_side(message),
         'text': shown_text(message),
         'timestamp': message.timestamp.isoformat(),
         'is_read': message.is_read,
@@ -108,8 +114,10 @@ def request_thread_problem(job_request, user, provider):
     The customer can read any conversation on their request; a provider only their own.
     """
     from services.views.marketplace import is_active_provider
-    if provider is None or provider.role != "ARTISAN":
+    if provider is None or not provider.has_artisan_side:
         return "Choose the provider."
+    if provider.pk == job_request.customer_id:
+        return "You can't message yourself."
     if user.pk == job_request.customer_id:
         return None
     if user.pk != provider.pk:

@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from main.sides import usable_sides
 from support.models import SupportMessage, SupportTicket
 
 MAX_MESSAGE = 4000
@@ -9,7 +10,7 @@ def person(user):
     if user is None:
         return None
     return {"id": str(user.id), "name": f"{user.first_name} {user.last_name}".strip() or user.email,
-            "email": user.email, "role": user.role}
+            "email": user.email, "role": user.role, "sides": usable_sides(user)}
 
 
 class MessageSerializer(serializers.ModelSerializer):
@@ -77,7 +78,7 @@ class StaffTicketSerializer(serializers.ModelSerializer):
         model = SupportTicket
         fields = ("id", "reference", "subject", "category", "category_label", "source", "status", "priority",
                   "contact", "booking", "assigned_to", "unread", "preview", "last_message_at", "resolved_at",
-                  "created_at", "messages")
+                  "created_at", "messages", "side")
         read_only_fields = fields
 
     def get_contact(self, ticket):

@@ -10,8 +10,11 @@ def get_user_from_token(token):
     try:
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=["HS256"])
         user_id = payload.get('user_id')
-        if user_id:
-            return User.objects.get(id=user_id, is_active=True)
+        # Access tokens only: a refresh token lives for a day and is just for renewing the session
+        if user_id and payload.get('token_type') == 'access':
+            user = User.objects.get(id=user_id, is_active=True)
+            user._token_side = payload.get('side')
+            return user
     except (jwt.ExpiredSignatureError, jwt.InvalidTokenError, User.DoesNotExist):
         pass
     return AnonymousUser()

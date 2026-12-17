@@ -29,7 +29,7 @@ class AdminArtisanSerializer(serializers.ModelSerializer):
             "id", "first_name", "last_name", "email", "contact", "profile_image",
             "address", "city", "state", "nin", "document", "document_type",
             "onboardingComplete", "verification_status", "verification_note",
-            "verified_at", "verified_by", "date_joined", "skill", "bank_details",
+            "verified_at", "verified_by", "date_joined", "customer_since", "artisan_since", "skill", "bank_details",
         )
         read_only_fields = fields
 
@@ -66,7 +66,7 @@ class AdminUserSerializer(serializers.ModelSerializer):
         fields = (
             "id", "name", "email", "contact", "role", "is_staff", "is_active", "profile_image",
             "address", "city", "state", "date_joined", "last_login", "verification_status",
-            "wallet_balance", "bookings", "open_bookings",
+            "wallet_balance", "bookings", "open_bookings", "customer_since", "artisan_since",
         )
         read_only_fields = fields
 

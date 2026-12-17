@@ -19,6 +19,7 @@ from rest_framework.permissions import IsAdminUser
 
 from main.models import BankDetails, Notification, User
 from main.paystack import PaystackError, bank_code_for, create_recipient, resolve_account, send_transfer, verify_transfer
+from main.reauth import password_problem
 from main.permissions import IsArtisanPermission, IsStaffAdmin
 from services.models.job_models import AdvanceRequest, BookArtisan, Transaction, Withdrawal
 from services.serializers.payout_serializers import (
@@ -69,7 +70,7 @@ def refund(withdrawal, new_status, note):
 
 
 def notify(withdrawal, message):
-    Notification.objects.create(recipient=withdrawal.artisan, message=message, notification_type="PAYMENT")
+    Notification.objects.create(recipient=withdrawal.artisan, side="ARTISAN", message=message, notification_type="PAYMENT")
 
 
 def mark_paid(withdrawal):
@@ -198,6 +199,9 @@ class WithdrawalViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         serializer = RequestWithdrawalSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         amount = serializer.validated_data["amount"]
+        problem = password_problem(request)
+        if problem:
+            return problem
 
         bank = BankDetails.objects.filter(artisan=request.user).first()
         if bank is None:

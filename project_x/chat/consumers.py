@@ -86,7 +86,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
 
     @database_sync_to_async
     def get_messages(self):
-        messages = Message.objects.filter(booking_id=self.booking_id).select_related('sender').order_by('timestamp', 'id')
+        messages = Message.objects.filter(booking_id=self.booking_id).select_related('sender', 'booking').order_by('timestamp', 'id')
         return [message_payload(m) for m in messages]
 
 

@@ -79,7 +79,7 @@ class TicketViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.G
         if self.get_queryset().exclude(status="RESOLVED").count() >= MAX_OPEN_TICKETS:
             return Response({"detail": "You have a lot of open requests. Reply on one of those, and we'll get to it."},
                             status=status.HTTP_400_BAD_REQUEST)
-        ticket = SupportTicket(requester=request.user, category=data["category"], subject=data["subject"], booking=booking)
+        ticket = SupportTicket(requester=request.user, side=request.user.side, category=data["category"], subject=data["subject"], booking=booking)
         ticket.save()
         add_message(ticket, request.user, data["message"], from_staff=False)
         ticket.save()
