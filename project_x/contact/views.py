@@ -10,18 +10,20 @@ from main.emails import send_email
 
 from .sessions import createSession, verifySession
 from .serializers import ContactSerializer, SubscribeSerializer
+from .uploads import read_attachments
 
 
 secret = str(settings.API_KEY)
 
 
-def send_contact_email(contact):
+def send_contact_email(contact, attachments=()):
   send_email(
     settings.CONTACT_FORM_EMAIL,
     f"Website message from {contact.name}",
     f"Name: {contact.name}\nEmail: {contact.email}\nPhone: {contact.phoneNumber}\n\n{contact.message}\n\n"
     "Sent from the contact form on the Handwork Expert website. Reply to this email to answer them.",
     reply_to=contact.email,
+    attachments=attachments,
   )
 
 class Token(APIView):
@@ -55,13 +57,17 @@ class PublicFormView(APIView):
 class ContactUsView(PublicFormView):
   """post route `v2/contact/api/`"""
   def post(self, req):
-    """Stores the message and emails it to the website's inbox"""
+    """
+    Stores the message and emails it to the website's inbox. Optional files (`attachments`, as multipart form data)
+    go with the email only: they aren't stored.
+    """
     serializer = ContactSerializer(data=req.data)
     if not serializer.is_valid():
       return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+    attachments = read_attachments(req.FILES.getlist("attachments"))
     contact = serializer.save()
     # Emailed to the website's inbox; replying answers the visitor directly
-    send_contact_email(contact)
+    send_contact_email(contact, attachments)
     return Response({'data': "success", 'status': "201"}, status=status.HTTP_201_CREATED)
 
 
