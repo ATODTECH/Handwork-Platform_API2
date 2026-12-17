@@ -13,6 +13,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAdminUser
 
 from main.models import Report, User
+from main.sides import artisans_q
 from services.models.job_models import AdvanceRequest, BookArtisan, Withdrawal
 from support.models import SupportTicket
 
@@ -39,9 +40,9 @@ def item(kind, key, at, title, detail, needs_action, page, target=None):
 
 def artisan_items(since):
     """Every artisan who finished onboarding and is waiting for staff, however long ago they signed up"""
-    artisans = User.objects.filter(role="ARTISAN", is_active=True, onboardingComplete=True, verification_status="PENDING")
+    artisans = User.objects.filter(artisans_q(), is_active=True, onboardingComplete=True, verification_status="PENDING")
     for artisan in artisans:
-        yield item("ARTISAN_REVIEW", artisan.pk, artisan.date_joined, f"{full_name(artisan)} is waiting for review",
+        yield item("ARTISAN_REVIEW", artisan.pk, artisan.artisan_since, f"{full_name(artisan)} is waiting for review",
                    f"{artisan.city or 'No city'}, {artisan.state or 'no state'}. Approve them so customers can book them.",
                    True, "artisans", str(artisan.pk))
 

@@ -6,6 +6,7 @@ from rest_framework import response, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAdminUser
 
+from main.sides import artisans_q
 from main.emails import greeting, send_email
 from main.models import Notification, Skill, User
 from main.serializers.admin_serializers import AdminArtisanSerializer, RejectArtisanSerializer
@@ -22,7 +23,7 @@ STATUS_FILTERS = {
 
 
 def notify_artisan(artisan, message, subject):
-    Notification.objects.create(recipient=artisan, message=message, notification_type="VERIFICATION")
+    Notification.objects.create(recipient=artisan, side="ARTISAN", message=message, notification_type="VERIFICATION")
     send_email(artisan.email, subject, f"{greeting(artisan)}\n\n{message}\n\nThe Handwork Expert team")
 
 
@@ -34,17 +35,17 @@ class AdminArtisanViewSet(viewsets.ReadOnlyModelViewSet):
 
     def get_queryset(self):
         queryset = (
-            User.objects.filter(role="ARTISAN", is_active=True)
+            User.objects.filter(artisans_q(), is_active=True)
             .select_related("verified_by", "bankdetails")
             .prefetch_related(Prefetch("skill_set", queryset=Skill.objects.prefetch_related("services")))
-            .order_by("-date_joined")
+            .order_by("-artisan_since")
         )
         status_filter = STATUS_FILTERS.get(self.request.query_params.get("status", ""))
         return queryset.filter(status_filter) if status_filter is not None else queryset
 
     @action(detail=False, methods=["get"])
     def counts(self, request):
-        counts = User.objects.filter(role="ARTISAN", is_active=True).aggregate(
+        counts = User.objects.filter(artisans_q(), is_active=True).aggregate(
             **{name: Count("pk", filter=condition) for name, condition in STATUS_FILTERS.items()}
         )
         return response.Response(counts)

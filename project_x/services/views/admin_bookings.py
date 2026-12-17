@@ -127,6 +127,7 @@ class AdminBookingViewSet(viewsets.ReadOnlyModelViewSet):
                 kept = f" The ₦{advanced:,} advance already paid to the artisan isn't included." if refund_amount < paid else ""
                 Notification.objects.create(
                     recipient=booking.client,
+                    side="USER",
                     message=f"We've refunded ₦{refund_amount:,} for the problem you reported. "
                             f"It can take a few days to reach your account.{kept} {note}",
                     notification_type="PAYMENT"
@@ -135,6 +136,7 @@ class AdminBookingViewSet(viewsets.ReadOnlyModelViewSet):
                     taken = f" We've taken back the ₦{advanced:,} advance from your balance." if artisan is not None else ""
                     Notification.objects.create(
                         recipient=booking.artisan,
+                        side="ARTISAN",
                         message=f"We refunded {booking.client.first_name} for the job you were booked for.{taken} {note}",
                         notification_type="BOOKING"
                     )

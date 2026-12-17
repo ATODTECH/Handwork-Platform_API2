@@ -1,11 +1,11 @@
 from rest_framework import serializers
-from .messaging import sender_name, shown_text
+from .messaging import sender_name, sender_side, shown_text
 from .models import Message
 
 
 class MessageSerializer(serializers.ModelSerializer):
     sender_name = serializers.SerializerMethodField()
-    sender_role = serializers.CharField(source='sender.role', read_only=True)
+    sender_role = serializers.SerializerMethodField()
     text = serializers.SerializerMethodField()
     hidden = serializers.SerializerMethodField()
 
@@ -16,6 +16,9 @@ class MessageSerializer(serializers.ModelSerializer):
 
     def get_sender_name(self, obj):
         return sender_name(obj)
+
+    def get_sender_role(self, obj):
+        return sender_side(obj)
 
     def get_text(self, obj):
         return shown_text(obj)

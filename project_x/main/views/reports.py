@@ -55,7 +55,7 @@ def report_target(user, target_type, target_id):
 
     if target_type == "REQUEST":
         job_request = find(JobRequest, target_id)
-        if (job_request is None or user.role != "ARTISAN"
+        if (job_request is None or user.side != "ARTISAN"
                 or not request_is_visible_to_provider(job_request, user)):
             raise NotFound("We couldn't find that request.")
         return {"request": job_request, "reported_user": job_request.customer}

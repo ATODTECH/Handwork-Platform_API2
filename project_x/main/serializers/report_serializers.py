@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from main.sides import usable_sides
 from main.models import Report
 
 
@@ -45,6 +46,7 @@ def person(user):
         "name": f"{user.first_name} {user.last_name}".strip() or user.email,
         "email": user.email,
         "role": user.role,
+        "sides": usable_sides(user),
         "is_active": user.is_active,
     }
 

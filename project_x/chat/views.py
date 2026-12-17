@@ -28,7 +28,7 @@ class ChatViewSet(viewsets.ViewSet):
 
     def list(self, request, booking_id=None):
         get_booking(request, booking_id)
-        messages = Message.objects.filter(booking_id=booking_id).select_related('sender').order_by('timestamp', 'id')
+        messages = Message.objects.filter(booking_id=booking_id).select_related('sender', 'booking').order_by('timestamp', 'id')
         return Response(MessageSerializer(messages, many=True).data)
 
     @action(detail=False, methods=['post'])
@@ -78,12 +78,13 @@ def person(user):
 @api_view(['GET'])
 @permission_classes([permissions.IsAuthenticated])
 def conversations(request):
-    """Every booking the user is part of, as a conversation, most recent activity first"""
+    """Every booking and request the side in use is part of, as a conversation, most recent activity first"""
     user = request.user
+    mine = Q(artisan=user) if user.side == "ARTISAN" else Q(client=user)
     # id breaks ties between messages saved in the same instant
     latest = Message.objects.filter(booking=OuterRef('pk')).order_by('-timestamp', '-id')
     bookings = (
-        BookArtisan.objects.filter(Q(client=user) | Q(artisan=user), artisan__isnull=False)
+        BookArtisan.objects.filter(mine, artisan__isnull=False)
         .select_related('client', 'artisan')
         .prefetch_related('services')
         .annotate(
@@ -136,7 +137,7 @@ def request_conversations(user):
     ).order_by('-timestamp', '-id')
     threads = list(
         Message.objects.filter(request__isnull=False)
-        .filter(Q(request__customer=user) | Q(provider=user))
+        .filter(Q(provider=user) if user.side == "ARTISAN" else Q(request__customer=user))
         .values('request_id', 'provider_id')
         .annotate(
             last_message_at=Max('timestamp'),

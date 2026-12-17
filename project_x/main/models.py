@@ -5,16 +5,25 @@ from django.utils import timezone, translation
 from uuid import uuid4
 from datetime import timedelta
 from decimal import Decimal
+from main import sides
+from main.contacts import find_user_by_email, normalise_email
 from main.storage import private_media_storage, public_media_storage
 
 # from services.models.services_models import Services
 
 class CustomUserManager(BaseUserManager):
+    def get_by_natural_key(self, email):
+        # Signing in ignores capitals
+        user = find_user_by_email(email)
+        if user is None:
+            raise self.model.DoesNotExist()
+        return user
+
     def create_user(self, email, password=None, **extra_fields):
     # Create a standard user
         if not email:
             raise ValueError('The Email field must be set')
-        email = self.normalize_email(email)
+        email = normalise_email(email)
         user = self.model(email=email, **extra_fields)
         user.set_password(password)
         user.save(using=self._db)
@@ -86,7 +95,12 @@ class User(AbstractUser):
         storage=private_media_storage
     )
     document_type = models.CharField(choices=DOCUMENT_TYPE, max_length=16, null=True, blank=True)
+    # The side last used (see main/sides.py). For what someone is doing now use `side`; for what they can do,
+    # `has_customer_side` and `has_artisan_side`.
     role = models.CharField(max_length=7, choices=ROLE, default="USER")
+    # When each side was added; an account has a side once its date is set
+    customer_since = models.DateTimeField(null=True, blank=True)
+    artisan_since = models.DateTimeField(null=True, blank=True)
     onboardingComplete = models.BooleanField(default=False)
     wallet_balance = models.DecimalField(
         max_digits=12, 
@@ -120,11 +134,31 @@ class User(AbstractUser):
         if not self.username:
             random_username = "".join(random.choices(string.ascii_lowercase + string.digits, k=5))
             self.username=random_username
+        # A new account starts with the side it signed up for
+        if self._state.adding and not (self.customer_since or self.artisan_since):
+            since = self.date_joined or timezone.now()
+            if self.role == "ARTISAN":
+                self.artisan_since = since
+            else:
+                self.customer_since = since
         return super(User, self).save(*args, **kwargs)
+
+    @property
+    def side(self):
+        """The side in use: "USER" (customer) or "ARTISAN" """
+        return sides.current_side(self)
+
+    @property
+    def has_customer_side(self):
+        return sides.CUSTOMER in sides.usable_sides(self)
+
+    @property
+    def has_artisan_side(self):
+        return sides.ARTISAN in sides.usable_sides(self)
 
 
 class Skill(models.Model):
-    artisan = models.ForeignKey(User, on_delete=models.CASCADE, limit_choices_to={'role': 'ARTISAN'})
+    artisan = models.ForeignKey(User, on_delete=models.CASCADE, limit_choices_to={'artisan_since__isnull': False})
     description = models.TextField()
     base_charge = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
     cap_charge = models.DecimalField(max_digits=12, decimal_places=2, default=0.00)
@@ -160,7 +194,7 @@ class Skill(models.Model):
 
 
 class BankDetails(models.Model):
-    artisan = models.OneToOneField(User, on_delete=models.CASCADE, limit_choices_to={'role': 'ARTISAN'})
+    artisan = models.OneToOneField(User, on_delete=models.CASCADE, limit_choices_to={'artisan_since__isnull': False})
     name = models.CharField(max_length=100)
     account_number = models.CharField(max_length=10)
     account_name = models.CharField(max_length=350)
@@ -189,8 +223,8 @@ class OnboardingLevel(models.Model):
 class Rating(models.Model):
     STAR_NO = [(i, i) for i in range(1, 6)]  # Using a 1-5 scale
 
-    client = models.ForeignKey(User, related_name="rated_client", on_delete=models.CASCADE, limit_choices_to={'role': 'USER'})
-    artisan = models.ForeignKey(User, related_name="artisan_rating", on_delete=models.CASCADE, limit_choices_to={'role': 'ARTISAN'})
+    client = models.ForeignKey(User, related_name="rated_client", on_delete=models.CASCADE, limit_choices_to={'customer_since__isnull': False})
+    artisan = models.ForeignKey(User, related_name="artisan_rating", on_delete=models.CASCADE, limit_choices_to={'artisan_since__isnull': False})
     star = models.IntegerField(choices=STAR_NO, default=1)
     message = models.TextField(blank=True, default="")
     # The job this review is for: one review per released booking. Ratings from before reviews were tied to
@@ -230,6 +264,8 @@ class Notification(models.Model):
     recipient = models.ForeignKey(User, on_delete=models.CASCADE, related_name='notifications')
     message = models.TextField()
     notification_type = models.CharField(max_length=20, choices=NOTIFICATION_TYPES)
+    # Which side it's for; blank means the whole account (and anything from before accounts had two sides)
+    side = models.CharField(max_length=7, choices=User.ROLE, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     is_read = models.BooleanField(default=False)
 

@@ -24,6 +24,8 @@ class SupportTicket(models.Model):
 
     # Signed-in customers and artisans; contact-form tickets may have none and use the name and email given
     requester = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="support_tickets")
+    # The side of the account they wrote from; blank for contact-form tickets and older ones
+    side = models.CharField(max_length=7, choices=User.ROLE, blank=True, default="")
     name = models.CharField(max_length=200, blank=True, default="")
     email = models.EmailField(blank=True, default="")
     phone = models.CharField(max_length=20, blank=True, default="")

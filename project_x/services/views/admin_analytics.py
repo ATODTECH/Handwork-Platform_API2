@@ -15,6 +15,7 @@ from rest_framework.permissions import IsAdminUser
 
 from main.models import Rating, Report, User
 from referrals.models import Referral, ReferralReward
+from main.sides import customers_q
 from services.models.job_models import BookArtisan, Transaction
 from services.models.marketplace_models import JobRequest, Offer
 from services.models.services_models import Category
@@ -76,9 +77,9 @@ def totals(start, end):
         "problems_reported": between(bookings, "disputed_at", start, end).count(),
         "refunds": refunded.count(),
         "refunded_amount": refunded.aggregate(value=Sum("agreed_amount"))["value"] or ZERO,
-        "new_customers": between(User.objects.filter(role="USER", is_staff=False), "date_joined", start, end).count(),
-        "new_artisans": between(User.objects.filter(role="ARTISAN"), "date_joined", start, end).count(),
-        "artisans_approved": between(User.objects.filter(role="ARTISAN", verification_status="APPROVED"),
+        "new_customers": between(User.objects.filter(customers_q()), "customer_since", start, end).count(),
+        "new_artisans": between(User.objects.filter(artisan_since__isnull=False), "artisan_since", start, end).count(),
+        "artisans_approved": between(User.objects.filter(artisan_since__isnull=False, verification_status="APPROVED"),
                                      "verified_at", start, end).count(),
         "requests": requests.count(),
         "offers": between(Offer.objects.all(), "created_at", start, end).count(),
@@ -166,10 +167,10 @@ def admin_analytics(request):
             "bookings": monthly(bookings, "created_at", keys),
             "completed": monthly(earnings, "created_at", keys),
             "requests": monthly(published, "published_at", keys),
-            "new_customers": monthly(between(User.objects.filter(role="USER", is_staff=False), "date_joined", start, end),
-                                     "date_joined", keys),
-            "new_artisans": monthly(between(User.objects.filter(role="ARTISAN"), "date_joined", start, end),
-                                    "date_joined", keys),
+            "new_customers": monthly(between(User.objects.filter(customers_q()), "customer_since", start, end),
+                                     "customer_since", keys),
+            "new_artisans": monthly(between(User.objects.filter(artisan_since__isnull=False), "artisan_since", start, end),
+                                    "artisan_since", keys),
         },
         "totals": totals(start, end),
         # The same figures for the window just before, to compare against

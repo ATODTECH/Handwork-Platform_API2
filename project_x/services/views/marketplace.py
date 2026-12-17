@@ -22,6 +22,7 @@ from chat.messaging import (
 from chat.models import Message
 from chat.serializers import MessageSerializer
 from django.core.exceptions import ValidationError as DjangoValidationError
+from main.sides import artisans_q
 from main.models import Notification, User
 from services.models.job_models import BookArtisan
 from services.models.marketplace_models import JobRequest, Offer, OfferRevision, RequestAttachment, SavedRequest
@@ -47,8 +48,8 @@ NOTIFY_PROVIDERS_LIMIT = 30
 REOPEN_DAYS = 7
 
 
-def notify(user, message):
-    Notification.objects.create(recipient=user, message=message, notification_type="BOOKING")
+def notify(user, message, side):
+    Notification.objects.create(recipient=user, message=message, side=side, notification_type="BOOKING")
 
 
 def naira(amount):
@@ -56,11 +57,13 @@ def naira(amount):
 
 
 def is_customer(user):
-    return user.is_authenticated and user.role == "USER"
+    """Signed in and using their customer side"""
+    return user.is_authenticated and user.side == "USER"
 
 
 def is_active_provider(user):
-    return (user.is_authenticated and user.role == "ARTISAN" and user.is_active
+    """Can take work: an approved, active artisan side, whichever side they're using right now"""
+    return (user.is_authenticated and user.has_artisan_side and user.is_active
             and user.verification_status == "APPROVED")
 
 
@@ -70,7 +73,7 @@ def require_customer(user):
 
 
 def require_provider(user):
-    if not is_active_provider(user):
+    if not (is_active_provider(user) and user.side == "ARTISAN"):
         raise PermissionDenied("Requests open up once our team has approved your account.")
 
 
@@ -91,14 +94,14 @@ def matching_providers(job_request):
     """Approved providers who can offer on the request, near it when the job is on site"""
     if job_request.visibility == "PRIVATE":
         provider = job_request.target_provider
-        return [provider] if provider and is_active_provider(provider) else []
+        return [provider] if provider and is_active_provider(provider) and provider.pk != job_request.customer_id else []
     reach = Q(skill__services__in=job_request.services.all())
     if job_request.custom_service:
         reach |= (Q(skill__services__service_categories=job_request.category) if job_request.category_id
                   else Q(skill__isnull=False))
     providers = User.objects.filter(
-        reach, role="ARTISAN", is_active=True, verification_status="APPROVED",
-    ).distinct()
+        reach, artisans_q(), is_active=True, verification_status="APPROVED",
+    ).exclude(pk=job_request.customer_id).distinct()
     if job_request.fulfilment == "ON_SITE" and job_request.state:
         providers = providers.filter(state__iexact=job_request.state)
     return list(providers.order_by("-last_login")[:NOTIFY_PROVIDERS_LIMIT])
@@ -126,18 +129,19 @@ class JobRequestViewSet(viewsets.ModelViewSet):
         ).prefetch_related("services", "attachments")
         if is_customer(user):
             return with_offer_counts(queryset.filter(customer=user))
-        if user.is_authenticated and user.role == "ARTISAN":
+        if user.is_authenticated and user.side == "ARTISAN":
             # A subquery rather than a join on offers, which would limit the offer count to theirs
             visible = (Q(status="OPEN", visibility="PUBLIC") | Q(target_provider=user)
                        | Q(pk__in=Offer.objects.filter(provider=user).values("request")))
-            queryset = queryset.filter(visible).exclude(status="DRAFT")
+            # Their own requests, posted as a customer, aren't work they can find
+            queryset = queryset.filter(visible).exclude(status="DRAFT").exclude(customer=user)
             return with_offer_counts(queryset).prefetch_related(
                 Prefetch("offers", queryset=Offer.objects.filter(provider=user))
             ).annotate(is_saved=Exists(SavedRequest.objects.filter(provider=user, request=OuterRef("pk"))))
         return JobRequest.objects.none()
 
     def get_serializer_class(self):
-        if self.request.user.is_authenticated and self.request.user.role == "ARTISAN":
+        if self.request.user.is_authenticated and self.request.user.side == "ARTISAN":
             return ProviderRequestSerializer
         return JobRequestSerializer
 
@@ -145,12 +149,12 @@ class JobRequestViewSet(viewsets.ModelViewSet):
         job_request = super().get_object()
         user = self.request.user
         # Providers only look; approval is needed to see requests at all
-        if user.role == "ARTISAN":
+        if user.side == "ARTISAN":
             require_provider(user)
         return job_request
 
     def list(self, request, *args, **kwargs):
-        if request.user.role == "ARTISAN":
+        if request.user.side == "ARTISAN":
             return self.feed(request)
         queryset = self.get_queryset()
         status_filter = request.query_params.get("status")
@@ -179,7 +183,7 @@ class JobRequestViewSet(viewsets.ModelViewSet):
             offers = job_request.offers.filter(status="SUBMITTED").select_related("provider")
             for offer in offers:
                 notify(offer.provider, f"The customer updated their request \"{job_request.title}\". "
-                                       f"Check it and revise your offer if you need to.")
+                                       f"Check it and revise your offer if you need to.", side="ARTISAN")
         return Response(self.serialize(job_request))
 
     def destroy(self, request, *args, **kwargs):
@@ -221,7 +225,7 @@ class JobRequestViewSet(viewsets.ModelViewSet):
                                f"Send them an offer.")
                 else:
                     message = f"New request near you: \"{job_request.title}\". Send an offer if you can do it."
-                notify(provider, message)
+                notify(provider, message, side="ARTISAN")
             logger.info(f"Request {job_request.id} published; {len(providers)} providers told")
         return Response(self.serialize(job_request))
 
@@ -246,7 +250,7 @@ class JobRequestViewSet(viewsets.ModelViewSet):
                 offer.rejection_note = "The customer closed this request."
                 offer.save(update_fields=["status", "rejection_note", "updated_at"])
                 notify(offer.provider, f"The customer closed their request \"{job_request.title}\", "
-                                       f"so your offer is no longer needed.")
+                                       f"so your offer is no longer needed.", side="ARTISAN")
         return Response(self.serialize(job_request))
 
     @action(detail=True, methods=["get"])
@@ -320,10 +324,10 @@ class JobRequestViewSet(viewsets.ModelViewSet):
         if user.pk == job_request.customer_id:
             provider_id = request.query_params.get("provider") or request.data.get("provider")
             try:
-                provider = User.objects.filter(pk=provider_id, role="ARTISAN").first() if provider_id else None
+                provider = User.objects.filter(artisans_q(), pk=provider_id).first() if provider_id else None
             except (DjangoValidationError, ValueError):
                 provider = None
-        elif user.role == "ARTISAN":
+        elif user.side == "ARTISAN":
             provider = user
         else:
             raise NotFound()
@@ -331,7 +335,7 @@ class JobRequestViewSet(viewsets.ModelViewSet):
         if problem == "Not authorized":
             raise NotFound()
         if problem:
-            raise PermissionDenied(problem) if user.role == "ARTISAN" else ValidationError({"provider": [problem]})
+            raise PermissionDenied(problem) if user.side == "ARTISAN" else ValidationError({"provider": [problem]})
         return job_request, provider
 
     @action(detail=True, methods=["get", "post"], url_path="messages")
@@ -430,7 +434,7 @@ class OfferViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         user = self.request.user
         queryset = Offer.objects.select_related("request", "request__customer", "request__booking", "provider")
-        if user.role == "ARTISAN":
+        if user.side == "ARTISAN":
             queryset = queryset.filter(provider=user)
             if self.request.query_params.get("status"):
                 queryset = queryset.filter(status=self.request.query_params["status"].upper())
@@ -440,7 +444,7 @@ class OfferViewSet(viewsets.ModelViewSet):
         return Offer.objects.none()
 
     def get_serializer_class(self):
-        if self.request.user.role == "ARTISAN":
+        if self.request.user.side == "ARTISAN":
             return ProviderOfferSerializer
         return CustomerOfferSerializer
 
@@ -455,6 +459,9 @@ class OfferViewSet(viewsets.ModelViewSet):
             job_request = get_object_or_404(
                 JobRequest.objects.select_for_update(), pk=serializer.validated_data["request"].pk
             )
+            if job_request.customer_id == provider.pk:
+                return Response({"request": ["This is your own request, so you can't send an offer on it."]},
+                                status=status.HTTP_400_BAD_REQUEST)
             if job_request.visibility == "PRIVATE" and job_request.target_provider_id != provider.pk:
                 return Response({"request": ["This request isn't open to you."]}, status=status.HTTP_400_BAD_REQUEST)
             if not job_request.takes_offers:
@@ -483,7 +490,7 @@ class OfferViewSet(viewsets.ModelViewSet):
                 offer = Offer.objects.create(request=job_request, provider=provider, **terms)
 
         notify(job_request.customer, f"{provider.first_name} sent you an offer of {naira(offer.price)} for "
-                                     f"\"{job_request.title}\". Compare your offers and pick the best one.")
+                                     f"\"{job_request.title}\". Compare your offers and pick the best one.", side="USER")
         logger.info(f"Offer {offer.id} on request {job_request.id} from {provider.email}")
         return Response(ProviderOfferSerializer(offer, context={"request": request}).data,
                         status=status.HTTP_201_CREATED)
@@ -515,7 +522,7 @@ class OfferViewSet(viewsets.ModelViewSet):
 
         if changed:
             notify(offer.request.customer, f"{request.user.first_name} revised their offer for "
-                                           f"\"{offer.request.title}\" (now {naira(offer.price)}).")
+                                           f"\"{offer.request.title}\" (now {naira(offer.price)}).", side="USER")
         return Response(ProviderOfferSerializer(offer, context={"request": request}).data)
 
     @action(detail=True, methods=["post"])
@@ -530,7 +537,7 @@ class OfferViewSet(viewsets.ModelViewSet):
                                 status=status.HTTP_400_BAD_REQUEST)
             offer.status = "WITHDRAWN"
             offer.save(update_fields=["status", "updated_at"])
-        notify(offer.request.customer, f"{request.user.first_name} withdrew their offer for \"{offer.request.title}\".")
+        notify(offer.request.customer, f"{request.user.first_name} withdrew their offer for \"{offer.request.title}\".", side="USER")
         return Response(ProviderOfferSerializer(offer, context={"request": request}).data)
 
     @action(detail=True, methods=["post"])
@@ -551,7 +558,7 @@ class OfferViewSet(viewsets.ModelViewSet):
             offer.rejection_note = reason
             offer.save(update_fields=["status", "rejection_note", "updated_at"])
         notify(offer.provider, f"{request.user.first_name} turned down your offer for \"{offer.request.title}\"."
-                               f"{f' Reason: {reason}' if reason else ''}")
+                               f"{f' Reason: {reason}' if reason else ''}", side="ARTISAN")
         return Response(CustomerOfferSerializer(offer, context={"request": request}).data)
 
     @action(detail=True, methods=["post"])
@@ -581,6 +588,8 @@ class OfferViewSet(viewsets.ModelViewSet):
             if offer.is_expired:
                 return Response({"detail": "This offer has expired. Ask the provider to renew it."},
                                 status=status.HTTP_400_BAD_REQUEST)
+            if offer.provider_id == job_request.customer_id:
+                return Response({"detail": "You can't book yourself."}, status=status.HTTP_400_BAD_REQUEST)
             if not is_active_provider(offer.provider):
                 return Response({"detail": "This provider isn't taking work right now."},
                                 status=status.HTTP_400_BAD_REQUEST)
@@ -622,11 +631,11 @@ class OfferViewSet(viewsets.ModelViewSet):
             Message.objects.filter(request=job_request, provider=offer.provider, booking__isnull=True).update(booking=booking)
 
         notify(offer.provider, f"{request.user.first_name} accepted your offer of {naira(offer.price)} for "
-                               f"\"{job_request.title}\". You can start once they've paid.")
+                               f"\"{job_request.title}\". You can start once they've paid.", side="ARTISAN")
         notify(request.user, f"You accepted {offer.provider.first_name}'s offer. Pay {naira(offer.price)} to "
-                             f"confirm the booking. We hold the money until you confirm the job is done.")
+                             f"confirm the booking. We hold the money until you confirm the job is done.", side="USER")
         for other in others:
-            notify(other.provider, f"The customer chose another offer for \"{job_request.title}\".")
+            notify(other.provider, f"The customer chose another offer for \"{job_request.title}\".", side="ARTISAN")
         logger.info(f"Offer {offer.id} accepted; booking {booking.id} created for request {job_request.id}")
         return Response({
             "offer": CustomerOfferSerializer(offer, context={"request": request}).data,
@@ -659,4 +668,4 @@ def reopen_request_after_cancel(booking):
         offer.rejection_note = ""
         offer.closed_by_acceptance = False
         offer.save(update_fields=["status", "rejection_note", "closed_by_acceptance", "updated_at"])
-        notify(offer.provider, f"\"{job_request.title}\" is taking offers again, and yours is back in the running.")
+        notify(offer.provider, f"\"{job_request.title}\" is taking offers again, and yours is back in the running.", side="ARTISAN")

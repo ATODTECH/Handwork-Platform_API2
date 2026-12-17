@@ -14,14 +14,14 @@ def short_name(user):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def my_referrals(request):
-    """The signed-in customer's or artisan's code, who signed up with it, and their rewards"""
+    """The signed-in customer's or artisan's code, who signed up with it, and their rewards, for the side in use"""
     user = request.user
     code = ReferralCode.for_user(user)
-    referrals = Referral.objects.filter(referrer=user).select_related("referred")
-    rewards = ReferralReward.objects.filter(owner=user).select_related("referral__referred", "booking")
+    referrals = Referral.objects.filter(referrer=user, role=user.side).select_related("referred")
+    rewards = ReferralReward.objects.filter(owner=user, referral__role=user.side).select_related("referral__referred", "booking")
     return response.Response({
         "code": code.code,
-        "role": user.role,
+        "role": user.side,
         "percent": str(REWARD_PERCENT),
         "referrals": [{
             "id": referral.id,

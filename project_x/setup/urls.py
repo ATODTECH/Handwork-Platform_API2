@@ -15,6 +15,7 @@ from main.views.admin_staff import AdminStaffViewSet, MyStaffProfileViewSet
 from support.views import AdminSupportViewSet, TicketViewSet
 from referrals.views import my_referrals
 from main.views.tours import tours
+from main.views.account_sides import account_sides, switch_side
 from main.views.reports import AdminReportViewSet, ReportViewSet
 from services.views.admin_services import AdminServiceViewSet
 from services.views.payouts import AdminWithdrawalViewSet, WithdrawalViewSet, wallet
@@ -82,6 +83,8 @@ urlpatterns = [
     path('api/admin/overview', admin_overview, name='admin-overview'),
     path('api/referrals/me', my_referrals, name='my-referrals'),
     path('api/tours', tours, name='tours'),
+    path('api/account/sides', account_sides, name='account-sides'),
+    path('api/account/switch', switch_side, name='account-switch'),
     path('api/admin/me', MyStaffProfileViewSet.as_view({'get': 'list', 'patch': 'partial_update'}), name='admin-me'),
     path('api/admin/me/password', MyStaffProfileViewSet.as_view({'post': 'password'}), name='admin-me-password'),
     path('api/admin/analytics', admin_analytics, name='admin-analytics'),

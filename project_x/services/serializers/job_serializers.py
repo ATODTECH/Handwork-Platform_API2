@@ -36,8 +36,11 @@ class ArtisanBookingSerializers(serializers.ModelSerializer):
 
     def validate_artisan(self, artisan):
         # Only artisans staff have approved can take bookings
-        if artisan and (artisan.verification_status != "APPROVED" or not artisan.is_active):
+        if artisan and (not artisan.has_artisan_side or artisan.verification_status != "APPROVED" or not artisan.is_active):
             raise serializers.ValidationError("This artisan isn't available for bookings yet.")
+        request = self.context.get("request")
+        if artisan and request is not None and artisan.pk == request.user.pk:
+            raise serializers.ValidationError("You can't book yourself.")
         return artisan
 
     def validate(self, attrs):
