@@ -5,6 +5,7 @@ Email through Resend's HTTP API (https://resend.com/docs/api-reference/emails/se
 Resend. Views send with `send_email`, which doesn't hold up the response: it sends on a
 background thread unless `EMAIL_IN_BACKGROUND` is off (tests).
 """
+import base64
 import logging
 import threading
 
@@ -39,6 +40,11 @@ def _payload(message):
         payload["bcc"] = message.bcc
     if message.reply_to:
         payload["reply_to"] = message.reply_to
+    if message.attachments:
+        payload["attachments"] = [
+            {"filename": filename, "content": base64.b64encode(content).decode("ascii"), "content_type": content_type}
+            for filename, content, content_type in message.attachments
+        ]
     return payload
 
 
@@ -86,12 +92,17 @@ def greeting(user):
     return f"Hi {name}," if name else "Hi,"
 
 
-def send_email(to, subject, text, html=None, reply_to=None):
-    """Send one email without waiting for it; failures are logged, never raised. `reply_to`: where a reply goes."""
+def send_email(to, subject, text, html=None, reply_to=None, attachments=()):
+    """
+    Send one email without waiting for it; failures are logged, never raised. `reply_to`: where a reply goes.
+    `attachments`: (filename, bytes, content type) for each file.
+    """
     message = EmailMultiAlternatives(subject=subject, body=text, from_email=settings.DEFAULT_FROM_EMAIL, to=[to],
                                      reply_to=[reply_to] if reply_to else None)
     if html:
         message.attach_alternative(html, "text/html")
+    for filename, content, content_type in attachments:
+        message.attach(filename, content, content_type)
     if settings.EMAIL_IN_BACKGROUND:
         threading.Thread(target=_deliver, args=(message,), daemon=True).start()
     else:

@@ -904,6 +904,15 @@ class EmailTests(ApiTestCase):
         self.assertEqual(payload["to"], ["chi@example.com"])
         self.assertEqual((payload["subject"], payload["text"], payload["html"]), ("Hello", "Plain text", "<p>Hi</p>"))
         self.assertEqual(payload["from"], settings.DEFAULT_FROM_EMAIL)
+        self.assertNotIn("attachments", payload)
+
+    @override_settings(EMAIL_BACKEND="main.emails.ResendEmailBackend", RESEND_API_KEY="re_test", EMAIL_IN_BACKGROUND=False)
+    @mock.patch("main.emails.requests.post")
+    def test_attachments_go_to_resend_as_base64(self, post):
+        post.return_value = mock.Mock(status_code=200, json=lambda: {"id": "email_1"})
+        send_email("chi@example.com", "Hello", "Plain text", attachments=[("quote.pdf", b"%PDF-1.7", "application/pdf")])
+        self.assertEqual(post.call_args.kwargs["json"]["attachments"],
+                         [{"filename": "quote.pdf", "content": "JVBERi0xLjc=", "content_type": "application/pdf"}])
 
     @override_settings(EMAIL_BACKEND="main.emails.ResendEmailBackend", RESEND_API_KEY="re_test", EMAIL_IN_BACKGROUND=False)
     @mock.patch("main.emails.requests.post")
