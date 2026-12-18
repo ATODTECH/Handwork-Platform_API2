@@ -72,9 +72,9 @@ def account_sides(request):
     send_email(
         user.email,
         f"You added {'an artisan' if side == sides.ARTISAN else 'a customer'} side to your account",
-        f"{greeting(user)}\n\nYour Handwork Expert account now has {'an artisan' if side == sides.ARTISAN else 'a customer'} side. "
+        f"{greeting(user)}\n\nYour HandWorkExpert account now has {'an artisan' if side == sides.ARTISAN else 'a customer'} side. "
         f"You sign in with the same email and password, and switch sides from the account menu.\n\n"
-        f"If you didn't do this, please change your password and contact support.",
+        f"If you didn't do this, please change your password and contact support.\n\nThe HandWorkExpert team",
     )
     return Response(session_for(user, side), status=status.HTTP_201_CREATED)
 

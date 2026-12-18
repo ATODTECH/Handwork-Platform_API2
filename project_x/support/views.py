@@ -33,7 +33,7 @@ def tell_requester(ticket, reply_text):
     if ticket.requester:
         Notification.objects.create(
             recipient=ticket.requester, notification_type="SUPPORT",
-            message=f"Handwork Expert replied to your support request \"{ticket.subject}\" ({ticket.reference}).",
+            message=f"HandWorkExpert replied to your support request \"{ticket.subject}\" ({ticket.reference}).",
         )
     email = ticket.contact_email
     if email:
@@ -41,7 +41,7 @@ def tell_requester(ticket, reply_text):
                  else "To reply, send us another message through the contact form on our website.")
         hello = greeting(ticket.requester) if ticket.requester else (f"Hi {ticket.name.split()[0]}," if ticket.name else "Hi,")
         send_email(email, f"Re: {ticket.subject} [{ticket.reference}]",
-                   f"{hello}\n\n{reply_text}\n\n{where}\n\nHandwork Expert support")
+                   f"{hello}\n\n{reply_text}\n\n{where}\n\nHandWorkExpert support")
 
 
 def add_message(ticket, author, text, from_staff):

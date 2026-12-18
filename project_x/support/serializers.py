@@ -23,9 +23,9 @@ class MessageSerializer(serializers.ModelSerializer):
 
     def get_author_name(self, message):
         if message.from_staff:
-            # Users see first names only for staff: "Ngozi from Handwork Expert"
+            # Users see first names only for staff: "Ngozi from HandWorkExpert"
             first = message.author.first_name if message.author else ""
-            return f"{first} from Handwork Expert".strip() if first else "Handwork Expert"
+            return f"{first} from HandWorkExpert".strip() if first else "HandWorkExpert"
         return message.ticket.contact_name
 
 

@@ -19,7 +19,7 @@ from rest_framework.test import APITestCase
 
 from rest_framework import serializers as drf_serializers
 
-from main.emails import ResendEmailBackend, ResendError, greeting, send_email
+from main.emails import LOGO_URL, ResendEmailBackend, ResendError, branded_html, greeting, send_email, sender
 from main.models import BankDetails, Notification, Rating, Skill, User
 from main.paystack import PaystackError
 from main.storage import PublicSpacesStorage, SpacesStorage
@@ -903,7 +903,7 @@ class EmailTests(ApiTestCase):
         self.assertTrue(post.call_args.kwargs["timeout"])
         self.assertEqual(payload["to"], ["chi@example.com"])
         self.assertEqual((payload["subject"], payload["text"], payload["html"]), ("Hello", "Plain text", "<p>Hi</p>"))
-        self.assertEqual(payload["from"], settings.DEFAULT_FROM_EMAIL)
+        self.assertEqual(payload["from"], "HandWorkExpert <support@handworkexpert.com>")
         self.assertNotIn("attachments", payload)
 
     @override_settings(EMAIL_BACKEND="main.emails.ResendEmailBackend", RESEND_API_KEY="re_test", EMAIL_IN_BACKGROUND=False)
@@ -929,6 +929,42 @@ class EmailTests(ApiTestCase):
         self.assertEqual(self.client.post("/api/forgot-password/request-otp", {"email": "chi@example.com"}).status_code, 200)
         self.assertEqual(len(mail.outbox), 1)
         self.assertIn(cache.get("password_reset_otp_chi@example.com"), mail.outbox[0].body)
+
+    @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend", EMAIL_IN_BACKGROUND=False)
+    def test_every_email_gets_the_branded_layout(self):
+        send_email("chi@example.com", "Hello", "Hi Chi,\n\nSign in at https://www.handworkexpert.com/login.\nThanks")
+        sent = mail.outbox[0]
+        html, mimetype = sent.alternatives[0]
+        self.assertEqual(mimetype, "text/html")
+        self.assertEqual(sent.body, "Hi Chi,\n\nSign in at https://www.handworkexpert.com/login.\nThanks")
+        self.assertIn(f'src="{LOGO_URL}"', html)
+        self.assertIn("#172153", html)
+        self.assertIn('<p style="margin:0 0 18px;">Hi Chi,</p>', html)
+        self.assertIn('<a href="https://www.handworkexpert.com/login" style="color:#F56F46;text-decoration:underline;">'
+                      'https://www.handworkexpert.com/login</a>.<br>Thanks', html)
+        self.assertIn("https://wa.me/2349167869172", html)
+
+    @override_settings(DEFAULT_FROM_EMAIL="support@handworkexpert.com")
+    def test_sender_shows_the_brand_name(self):
+        self.assertEqual(sender(), "HandWorkExpert <support@handworkexpert.com>")
+        with self.settings(DEFAULT_FROM_EMAIL="Help Desk <help@handworkexpert.com>"):
+            self.assertEqual(sender(), "Help Desk <help@handworkexpert.com>")
+
+    def test_branded_layout_escapes_the_message(self):
+        html = branded_html("<b>Hi</b>", 'Reason: <script>alert("x")</script> & more')
+        self.assertNotIn("<script>", html)
+        self.assertNotIn("<b>Hi</b>", html)
+        self.assertIn("Reason: &lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; more", html)
+
+    @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend", EMAIL_IN_BACKGROUND=False)
+    def test_password_reset_code_is_shown_in_the_code_box(self):
+        make_user("chi@example.com")
+        self.client.post("/api/forgot-password/request-otp", {"email": "chi@example.com"})
+        code = cache.get("password_reset_otp_chi@example.com")
+        html = mail.outbox[0].alternatives[0][0]
+        self.assertIn("Your code to reset your password is:</p>", html)
+        self.assertRegex(html, rf"letter-spacing:8px;[^>]*>{code}</td>")
+        self.assertIn("HandWorkExpert", mail.outbox[0].subject)
 
     @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend", EMAIL_IN_BACKGROUND=False)
     def test_unknown_email_gets_the_same_answer_and_no_email(self):

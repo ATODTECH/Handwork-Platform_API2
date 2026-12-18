@@ -134,8 +134,8 @@ class SignUpUserView(viewsets.ModelViewSet):
                 )
                 send_email(
                     user.email,
-                    'Welcome to Handwork Expert!',
-                    f"{greeting(user)}\n\nYour account has been created successfully.\n\nWelcome to Handwork Expert!",
+                    'Welcome to HandWorkExpert!',
+                    f"{greeting(user)}\n\nYour account has been created successfully.\n\nWelcome to HandWorkExpert!\n\nThe HandWorkExpert team",
                 )
 
                 logger.info(f"User created: {serializer.data['email']} (ID: {serializer.data['id']})")
@@ -185,8 +185,9 @@ class ForgotPasswordRequestOTP(APIView):
 
         send_email(
             user.email,
-            'Your password reset code - Handwork Expert',
-            f"{greeting(user)}\n\nYour code to reset your password is: {otp}\n\nIt expires in 10 minutes.\n\nIf you didn't ask to reset your password, you can ignore this email.",
+            'Your password reset code - HandWorkExpert',
+            f"{greeting(user)}\n\nYour code to reset your password is: {otp}\n\nIt expires in 10 minutes.\n\nIf you didn't ask to reset your password, you can ignore this email.\n\nThe HandWorkExpert team",
+            code=otp,
         )
 
         return response.Response(
@@ -299,8 +300,8 @@ class ResetPassword(APIView):
 
         send_email(
             user.email,
-            'Password Reset Successful - Handwork Expert',
-            f"{greeting(user)}\n\nYour password has been reset successfully.\n\nIf you did not do this, please contact support immediately.",
+            'Password Reset Successful - HandWorkExpert',
+            f"{greeting(user)}\n\nYour password has been reset successfully.\n\nIf you did not do this, please contact support immediately.\n\nThe HandWorkExpert team",
         )
 
         logger.info(f"Password reset successful for {email}")
