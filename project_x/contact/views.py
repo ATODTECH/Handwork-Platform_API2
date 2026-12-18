@@ -21,7 +21,7 @@ def send_contact_email(contact, attachments=()):
     settings.CONTACT_FORM_EMAIL,
     f"Website message from {contact.name}",
     f"Name: {contact.name}\nEmail: {contact.email}\nPhone: {contact.phoneNumber}\n\n{contact.message}\n\n"
-    "Sent from the contact form on the Handwork Expert website. Reply to this email to answer them.",
+    "Sent from the contact form on the HandWorkExpert website. Reply to this email to answer them.",
     reply_to=contact.email,
     attachments=attachments,
   )

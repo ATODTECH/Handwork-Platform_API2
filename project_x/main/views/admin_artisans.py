@@ -24,7 +24,7 @@ STATUS_FILTERS = {
 
 def notify_artisan(artisan, message, subject):
     Notification.objects.create(recipient=artisan, side="ARTISAN", message=message, notification_type="VERIFICATION")
-    send_email(artisan.email, subject, f"{greeting(artisan)}\n\n{message}\n\nThe Handwork Expert team")
+    send_email(artisan.email, subject, f"{greeting(artisan)}\n\n{message}\n\nThe HandWorkExpert team")
 
 
 class AdminArtisanViewSet(viewsets.ReadOnlyModelViewSet):
@@ -73,8 +73,8 @@ class AdminArtisanViewSet(viewsets.ReadOnlyModelViewSet):
         result = self._review(artisan, status_value="APPROVED")
         notify_artisan(
             artisan,
-            "Your profile has been approved. Customers can now find and book you on Handwork Expert.",
-            "You're approved on Handwork Expert",
+            "Your profile has been approved. Customers can now find and book you on HandWorkExpert.",
+            "You're approved on HandWorkExpert",
         )
         return result
 
@@ -88,6 +88,6 @@ class AdminArtisanViewSet(viewsets.ReadOnlyModelViewSet):
         notify_artisan(
             artisan,
             f"We couldn't approve your profile yet: {reason} Please update your details in the app and we'll review them again.",
-            "Action needed on your Handwork Expert profile",
+            "Action needed on your HandWorkExpert profile",
         )
         return result

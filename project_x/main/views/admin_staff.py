@@ -174,11 +174,11 @@ class AdminStaffViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
             user.save()
         send_email(
             user.email,
-            "You've been added to the Handwork Expert admin console",
-            f"{greeting(user)}\n\n{request.user.first_name or 'An admin'} added you to the Handwork Expert admin console "
+            "You've been added to the HandWorkExpert admin console",
+            f"{greeting(user)}\n\n{request.user.first_name or 'An admin'} added you to the HandWorkExpert admin console "
             f"as {'an Admin' if user.is_superuser else 'Support staff'}.\n\nSign in at {settings.ADMIN_LOGIN_URL}\n"
             f"Email: {user.email}\nTemporary password: {password}\n\n"
-            "Please change your password in Settings after you sign in.\n\nHandwork Expert",
+            "Please change your password in Settings after you sign in.\n\nHandWorkExpert",
         )
         logger.info(f"Staff {user.email} ({staff_role(user)}) added by {request.user.email}")
         body = StaffSerializer(user, context={"request": request}).data

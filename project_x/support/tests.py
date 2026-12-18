@@ -55,7 +55,7 @@ class SupportTests(ApiTestCase):
         self.client.force_authenticate(self.customer)
         self.assertEqual(self.data(self.client.get("/api/support/tickets/unread"))["count"], 1)
         detail = self.data(self.client.get(f"/api/support/tickets/{ticket_id}"))
-        self.assertEqual(detail["messages"][-1]["author_name"], "Help from Handwork Expert")
+        self.assertEqual(detail["messages"][-1]["author_name"], "Help from HandWorkExpert")
         self.assertEqual(self.data(self.client.get("/api/support/tickets/unread"))["count"], 0)
         reply = self.data(self.client.post(f"/api/support/tickets/{ticket_id}/messages", {"text": "Thanks, got it"}, format="json"))
         self.assertEqual(reply["status"], "OPEN")

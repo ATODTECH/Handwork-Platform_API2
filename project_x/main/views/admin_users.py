@@ -70,9 +70,9 @@ class AdminUserViewSet(viewsets.ReadOnlyModelViewSet):
         logger.info(f"Account {user.email} deactivated by {request.user.email}: {reason}")
         send_email(
             user.email,
-            "Your Handwork Expert account has been deactivated",
+            "Your HandWorkExpert account has been deactivated",
             f"{greeting(user)}\n\nOur team has deactivated your account, so you can't sign in for now.\n\n"
-            f"Reason: {reason}\n\nIf you think this is a mistake, please contact support.\n\nThe Handwork Expert team",
+            f"Reason: {reason}\n\nIf you think this is a mistake, please contact support.\n\nThe HandWorkExpert team",
         )
         return response.Response(self.get_serializer(user).data)
 
@@ -87,7 +87,7 @@ class AdminUserViewSet(viewsets.ReadOnlyModelViewSet):
         logger.info(f"Account {user.email} reactivated by {request.user.email}")
         send_email(
             user.email,
-            "Your Handwork Expert account is active again",
-            f"{greeting(user)}\n\nYour account has been reactivated, so you can sign in again.\n\nThe Handwork Expert team",
+            "Your HandWorkExpert account is active again",
+            f"{greeting(user)}\n\nYour account has been reactivated, so you can sign in again.\n\nThe HandWorkExpert team",
         )
         return response.Response(self.get_serializer(user).data)
