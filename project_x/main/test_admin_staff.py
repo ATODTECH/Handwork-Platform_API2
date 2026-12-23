@@ -49,6 +49,18 @@ class StaffSettingsTests(ApiTestCase):
         self.support.refresh_from_db()
         self.assertTrue(self.support.check_password("Brand#New2026"))
 
+    def test_after_changing_their_password_staff_sign_in_with_the_new_one(self):
+        self.as_user(self.support)
+        short = self.client.post("/api/admin/me/password", {"current_password": "Secret#123", "new_password": "@dmin1"})
+        self.assertEqual(short.status_code, 400)
+        changed = self.client.post("/api/admin/me/password", {"current_password": "Secret#123", "new_password": "Brand#New2026"})
+        self.assertEqual(changed.status_code, 200, changed.content)
+        self.client.force_authenticate(None)
+        old = self.client.post("/signin/client", {"email": "help@example.com", "password": "Secret#123"}, format="json")
+        self.assertNotEqual(old.status_code, 200)
+        new = self.client.post("/signin/client", {"email": "help@example.com", "password": "Brand#New2026"}, format="json")
+        self.assertEqual(new.status_code, 200, new.content)
+
     def test_admins_add_staff_who_get_an_email(self):
         self.as_user(self.support)
         self.assertEqual(self.add_staff().status_code, 403)

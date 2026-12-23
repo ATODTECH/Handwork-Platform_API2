@@ -1347,3 +1347,15 @@ class TourTests(ApiTestCase):
         self.assertEqual(self.client.post("/api/tours", {"tour": "admin"}, format="json").status_code, 400)
         self.client.force_authenticate(None)
         self.assertEqual(self.client.get("/api/tours").status_code, 401)
+
+    def test_staff_can_mark_admin_console_tours_seen(self):
+        staff = make_user("staff@example.com", is_staff=True)
+        self.client.force_authenticate(staff)
+        for tour in ("admin", "admin-payouts", "admin-settings"):
+            response = self.client.post("/api/tours", {"tour": tour}, format="json")
+            self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(self.data(self.client.get("/api/tours")), {"seen": ["admin", "admin-payouts", "admin-settings"]})
+        self.assertEqual(self.client.post("/api/tours", {"tour": "admin-nothing"}, format="json").status_code, 400)
+
+    def test_admin_tours_are_refused_for_customers(self):
+        self.assertEqual(self.client.post("/api/tours", {"tour": "admin-payouts"}, format="json").status_code, 400)
