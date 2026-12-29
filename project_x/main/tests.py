@@ -1326,6 +1326,16 @@ class IdDocumentUploadTests(ApiTestCase):
             response = self.send(document)
             self.assertEqual(response.status_code, 400, document.name)
 
+    def test_a_voters_card_is_an_accepted_id_type(self):
+        response = self.client.patch(self.url, {"document_type": "VC"}, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.artisan.refresh_from_db()
+        self.assertEqual(self.artisan.document_type, "VC")
+
+    def test_an_unknown_id_type_is_refused(self):
+        response = self.client.patch(self.url, {"document_type": "XX"}, format="json")
+        self.assertEqual(response.status_code, 400, response.content)
+
 
 class TourTests(ApiTestCase):
     """Walkthroughs are remembered on the account, so signing in elsewhere doesn't show them again"""

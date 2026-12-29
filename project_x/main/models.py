@@ -52,7 +52,8 @@ class User(AbstractUser):
     DOCUMENT_TYPE = (
         ("DL", "Driver's License"),
         ("PSP", "Passport"),
-        ("NIN", "NIN Slip/Card")
+        ("NIN", "NIN Slip/Card"),
+        ("VC", "Voter's Card"),
     )
     
     GENDER_CHOICES = (
