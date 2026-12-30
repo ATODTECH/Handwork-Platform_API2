@@ -28,10 +28,10 @@ class MarketerSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Marketer
-        fields = ("id", "name", "phone", "areas", "code", "is_active", "signups", "created_at")
+        fields = ("id", "name", "phone", "state", "areas", "code", "is_active", "signups", "created_at")
         read_only_fields = ("code", "is_active", "created_at")
         # validate_phone checks this after writing the number one way
-        extra_kwargs = {"phone": {"validators": []}}
+        extra_kwargs = {"phone": {"validators": []}, "state": {"required": True}}
 
     def get_signups(self, marketer):
         # Annotated by the view; a marketer just added has none

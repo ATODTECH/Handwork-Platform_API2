@@ -21,8 +21,9 @@ class MarketerTests(ApiTestCase):
         self.client.force_authenticate(user)
         return self.client
 
-    def add(self, name="Ada Obi", phone="08031234567", areas=("Yaba", "Ogudu")):
-        return self.as_user(self.admin).post("/api/admin/marketers", {"name": name, "phone": phone, "areas": list(areas)}, format="json")
+    def add(self, name="Ada Obi", phone="08031234567", state="Lagos", areas=("Yaba", "Ogudu")):
+        body = {"name": name, "phone": phone, "state": state, "areas": list(areas)}
+        return self.as_user(self.admin).post("/api/admin/marketers", body, format="json")
 
     def sign_up(self, kind, email, code, contact):
         self.client.force_authenticate(None)
@@ -34,6 +35,7 @@ class MarketerTests(ApiTestCase):
         self.assertEqual(response.status_code, 201)
         ada = self.data(response)
         self.assertRegex(ada["code"], r"^[1-9]\d{5}$")
+        self.assertEqual(ada["state"], "Lagos")
         self.assertEqual((ada["phone"], ada["areas"], ada["is_active"], ada["signups"]), ("+2348031234567", ["Yaba", "Ogudu"], True, 0))
 
     def test_codes_differ_by_at_least_two_digits(self):
@@ -44,7 +46,7 @@ class MarketerTests(ApiTestCase):
 
     def test_only_admins_manage_and_staff_can_look(self):
         ada = self.data(self.add())
-        body = {"name": "X", "phone": "08030000000", "areas": ["Yaba"]}
+        body = {"name": "X", "phone": "08030000000", "state": "Lagos", "areas": ["Yaba"]}
         for user, listing in ((self.support, 200), (self.customer, 403)):
             client = self.as_user(user)
             self.assertEqual(client.get("/api/admin/marketers").status_code, listing)
@@ -59,14 +61,17 @@ class MarketerTests(ApiTestCase):
         self.assertEqual(self.add(phone="abc").status_code, 400)
         self.assertEqual(self.add(phone="08030000001", areas=[]).status_code, 400)
         self.assertEqual(self.add(phone="08030000001", areas=["  "]).status_code, 400)
+        self.assertIn("state", self.add(phone="08030000001", state=" ").json()["data"])
+        no_state = {"name": "X", "phone": "08030000001", "areas": ["Yaba"]}
+        self.assertIn("state", self.client.post("/api/admin/marketers", no_state, format="json").json()["data"])
         self.assertEqual(self.add(name=" ", phone="08030000001").status_code, 400)
 
     def test_editing_never_changes_the_code(self):
         ada = self.data(self.add())
         response = self.client.patch(f"/api/admin/marketers/{ada['id']}",
-                                     {"areas": ["Ikeja", "Ketu"], "code": "111111", "is_active": False}, format="json")
+                                     {"state": "Abuja", "areas": ["Wuse", "Garki"], "code": "111111", "is_active": False}, format="json")
         edited = self.data(response)
-        self.assertEqual((edited["areas"], edited["code"], edited["is_active"]), (["Ikeja", "Ketu"], ada["code"], True))
+        self.assertEqual((edited["state"], edited["areas"], edited["code"], edited["is_active"]), ("Abuja", ["Wuse", "Garki"], ada["code"], True))
 
     def test_customers_and_artisans_sign_up_with_the_code(self):
         ada, tunde = self.data(self.add()), self.data(self.add("Tunde Bello", "08121234567"))
@@ -126,3 +131,10 @@ class MarketerTests(ApiTestCase):
         Referral.objects.create(referrer=self.customer, referred=friend, role="USER")
         import_module("referrals.migrations.0003_keep_earlier_referrals").keep_earlier_referrals(apps, None)
         self.assertEqual((friend.signup_code.code, friend.signup_code.friend), (code, self.customer))
+
+    def test_the_migration_splits_the_state_from_areas(self):
+        saved = [["Yaba, Lagos", "Ikeja, Lagos"], ["Yaba, Lagos", "Ota, Ogun"], ["Yaba"], ["Lagos"]]
+        ids = [Marketer.objects.create(name=str(i), phone=str(i), areas=areas).id for i, areas in enumerate(saved)]
+        import_module("referrals.migrations.0005_split_state_from_areas").split_state_from_areas(apps, None)
+        after = [Marketer.objects.get(id=pk) for pk in ids]
+        self.assertEqual([(m.state, m.areas) for m in after], [("Lagos", ["Yaba", "Ikeja"]), *(("", areas) for areas in saved[1:])])
