@@ -49,7 +49,7 @@ class ReferralTests(ApiTestCase):
         code = self.code_for(self.chi)
         self.assertEqual(self.sign_up("user", "femi@example.com", code.lower(), "+2348010000001").status_code, 201)
         self.assertEqual(self.sign_up("artisan", "tunde@example.com", code, "+2348010000002").status_code, 201)
-        self.assertEqual(self.sign_up("user", "kemi@example.com", "NOPE123", "+2348010000003").status_code, 201)
+        self.assertEqual(self.sign_up("user", "kemi@example.com", "NOPE123", "+2348010000003").status_code, 400)
         referrals = Referral.objects.all()
         self.assertEqual([(r.referrer.email, r.referred.email, r.role) for r in referrals], [("chi@example.com", "femi@example.com", "USER")])
 

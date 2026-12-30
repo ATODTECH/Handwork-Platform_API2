@@ -14,10 +14,12 @@ from main.emails import greeting, send_email
 from main.models import User
 from main.sides import customers_q
 from main.serializers.admin_serializers import AdminUserSerializer, RejectArtisanSerializer
+from referrals.codes import normalise_code
 
 logger = logging.getLogger('main')
 
 USER_FILTERS = {
+    "all": Q(pk__isnull=False),
     "customers": customers_q() & Q(is_active=True),
     "artisans": Q(artisan_since__isnull=False, is_staff=False, is_active=True),
     "both": customers_q() & Q(artisan_since__isnull=False, is_active=True),
@@ -30,24 +32,29 @@ OPEN_AS_ARTISAN = ~Q(bookartisan__status__in=CLOSED_STATUSES) & Q(bookartisan__i
 
 
 class AdminUserViewSet(viewsets.ReadOnlyModelViewSet):
-    """Every account by type, plus `deactivate` and `reactivate`"""
+    """Every account by type and by the referral code they signed up with, plus `deactivate` and `reactivate`"""
     permission_classes = [IsAdminUser]
     serializer_class = AdminUserSerializer
 
+    def with_code(self, queryset):
+        """`?referral_code=`: only accounts that signed up with it"""
+        code = normalise_code(self.request.query_params.get("referral_code"))
+        return queryset.filter(signup_code__code=code) if code else queryset
+
     def get_queryset(self):
-        queryset = User.objects.annotate(
+        queryset = self.with_code(User.objects.all()).annotate(
             bookings=Count("job_owner", distinct=True) + Count("bookartisan", distinct=True),
             open_bookings=(
                 Count("job_owner", filter=OPEN_AS_CUSTOMER, distinct=True)
                 + Count("bookartisan", filter=OPEN_AS_ARTISAN, distinct=True)
             ),
-        ).order_by("-date_joined")
+        ).prefetch_related("signup_code__marketer", "signup_code__friend").order_by("-date_joined")
         user_filter = USER_FILTERS.get(self.request.query_params.get("status", ""))
         return queryset.filter(user_filter) if user_filter is not None else queryset
 
     @action(detail=False, methods=["get"])
     def counts(self, request):
-        return response.Response(User.objects.aggregate(
+        return response.Response(self.with_code(User.objects.all()).aggregate(
             **{name: Count("pk", filter=condition) for name, condition in USER_FILTERS.items()}
         ))
 
