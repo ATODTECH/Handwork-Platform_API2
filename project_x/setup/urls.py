@@ -13,6 +13,7 @@ from main.views.admin_artisans import AdminArtisanViewSet
 from main.views.admin_users import AdminUserViewSet
 from main.views.admin_staff import AdminStaffViewSet, MyStaffProfileViewSet
 from support.views import AdminSupportViewSet, TicketViewSet
+from referrals.marketers import AdminMarketerViewSet
 from referrals.views import my_referrals
 from main.views.tours import tours
 from main.views.account_sides import account_sides, switch_side
@@ -50,6 +51,7 @@ router.register("material_quotes", MaterialQuoteViewSet, basename='material-quot
 router.register("admin/artisans", AdminArtisanViewSet, basename="admin-artisans")
 router.register("admin/users", AdminUserViewSet, basename="admin-users")
 router.register("admin/staff", AdminStaffViewSet, basename="admin-staff")
+router.register("admin/marketers", AdminMarketerViewSet, basename="admin-marketers")
 router.register("support/tickets", TicketViewSet, basename="support-tickets")
 router.register("admin/support", AdminSupportViewSet, basename="admin-support")
 router.register("admin/services", AdminServiceViewSet, basename="admin-services")

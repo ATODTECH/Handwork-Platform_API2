@@ -15,7 +15,7 @@ from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
 from rest_framework.throttling import ScopedRateThrottle
 from datetime import timedelta
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.db.models import Q
 from django.core.cache import cache
@@ -96,6 +96,18 @@ def clear_login_failures(email, ip):
         cache.delete(email_key)
 
 
+def save_new_account(serializer, role):
+    """Creates the account and keeps the referral code it signed up with, if any (a marketer's or a friend's)"""
+    from referrals.codes import save_signup_code
+    from referrals.rewards import link_referral
+    code = serializer.validated_data.pop("referral_code", None)
+    with transaction.atomic():
+        user = serializer.save(role=role)
+        save_signup_code(user, code)
+        link_referral(user, code)
+    return user
+
+
 class SignUpUserView(viewsets.ModelViewSet):
     """Customer sign-up, plus each account's own profile (an artisan may also read/edit theirs here)."""
     queryset = User.objects.all()
@@ -116,10 +128,7 @@ class SignUpUserView(viewsets.ModelViewSet):
         return super().get_throttles()
 
     def perform_create(self, serializer):
-        user = serializer.save(role="USER")
-        # Signed up through a friend's invite link or code
-        from referrals.rewards import link_referral
-        link_referral(user, self.request.data.get("referral_code"))
+        save_new_account(serializer, "USER")
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
@@ -373,9 +382,7 @@ class SignUpArtisanViewSet(viewsets.ModelViewSet):
         return PublicArtisanSerializer if self.action == "list" else ArtisanSerializer
 
     def perform_create(self, serializer):
-        user = serializer.save(role="ARTISAN")
-        from referrals.rewards import link_referral
-        link_referral(user, self.request.data.get("referral_code"))
+        save_new_account(serializer, "ARTISAN")
 
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()

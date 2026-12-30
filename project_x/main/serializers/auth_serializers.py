@@ -37,7 +37,17 @@ class OwnContactsMixin:
         # The checks below replace the exact-match ones DRF adds, which would answer first with a vaguer message
         for name in {"email", "contact"} & set(fields):
             fields[name].validators = [v for v in fields[name].validators if not isinstance(v, UniqueValidator)]
+        if self.instance is None:
+            # Optional, and only when signing up. The view saves it (see referrals/codes.py)
+            fields["referral_code"] = serializers.CharField(write_only=True, required=False, allow_blank=True, allow_null=True)
         return fields
+
+    def validate_referral_code(self, value):
+        from referrals.codes import UNKNOWN_CODE, find_code_owner, normalise_code
+        code = normalise_code(value)
+        if code and find_code_owner(code) is None:
+            raise serializers.ValidationError(UNKNOWN_CODE)
+        return code
 
     def validate_email(self, value):
         if email_taken(value, exclude=self.instance):

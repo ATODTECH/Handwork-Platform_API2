@@ -39,6 +39,49 @@ class ReferralCode(models.Model):
         return existing or cls.objects.create(user=user, code=new_code())
 
 
+def new_marketer_code():
+    """Six random digits, not starting with 0 (spreadsheets drop it). At least two digits differ from every other
+    code, so one mistyped digit is refused instead of crediting someone else."""
+    taken = list(Marketer.objects.values_list("code", flat=True))
+    while True:
+        code = str(secrets.randbelow(900_000) + 100_000)
+        if all(sum(a != b for a, b in zip(code, other)) > 1 for other in taken):
+            return code
+
+
+class Marketer(models.Model):
+    """Someone paid to sign people up in the field. They don't need an account; their code never changes hands."""
+    name = models.CharField(max_length=150)
+    phone = models.CharField(max_length=15, unique=True)
+    # The areas they cover, e.g. ["Yaba", "Ogudu"]
+    areas = models.JSONField(default=list)
+    code = models.CharField(max_length=6, unique=True, editable=False)
+    # Off: the code can't be used for new sign-ups
+    is_active = models.BooleanField(default=True)
+    added_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.name} ({self.code})"
+
+    def save(self, *args, **kwargs):
+        if not self.code:
+            self.code = new_marketer_code()
+        return super().save(*args, **kwargs)
+
+
+class SignupCode(models.Model):
+    """The code an account signed up with, and whose it was: a marketer's or a friend's. Set once, at sign-up."""
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="signup_code")
+    code = models.CharField(max_length=12, db_index=True)
+    marketer = models.ForeignKey(Marketer, on_delete=models.PROTECT, null=True, blank=True, related_name="signups")
+    friend = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.user.email}: {self.code}"
+
+
 class Referral(models.Model):
     STATUS = (
         ("SIGNED_UP", "Signed up"),

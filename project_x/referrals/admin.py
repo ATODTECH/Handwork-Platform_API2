@@ -1,12 +1,27 @@
 from django.contrib import admin
 
-from referrals.models import Referral, ReferralCode, ReferralReward
+from referrals.models import Marketer, Referral, ReferralCode, ReferralReward, SignupCode
 
 
 @admin.register(ReferralCode)
 class ReferralCodeAdmin(admin.ModelAdmin):
     list_display = ("code", "user", "created_at")
     search_fields = ("code", "user__email")
+
+
+@admin.register(Marketer)
+class MarketerAdmin(admin.ModelAdmin):
+    list_display = ("name", "code", "phone", "is_active", "created_at")
+    list_filter = ("is_active",)
+    search_fields = ("name", "code", "phone")
+    readonly_fields = ("code",)
+
+
+@admin.register(SignupCode)
+class SignupCodeAdmin(admin.ModelAdmin):
+    list_display = ("user", "code", "marketer", "friend", "created_at")
+    search_fields = ("user__email", "code", "marketer__name")
+    raw_id_fields = ("user", "friend")
 
 
 @admin.register(Referral)

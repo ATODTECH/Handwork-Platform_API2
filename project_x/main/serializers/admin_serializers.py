@@ -60,6 +60,7 @@ class AdminUserSerializer(serializers.ModelSerializer):
     # Annotated by the view
     bookings = serializers.IntegerField(read_only=True)
     open_bookings = serializers.IntegerField(read_only=True)
+    referral = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -67,8 +68,17 @@ class AdminUserSerializer(serializers.ModelSerializer):
             "id", "name", "email", "contact", "role", "is_staff", "is_active", "profile_image",
             "address", "city", "state", "date_joined", "last_login", "verification_status",
             "wallet_balance", "bookings", "open_bookings", "customer_since", "artisan_since",
+            "referral",
         )
         read_only_fields = fields
+
+    def get_referral(self, user):
+        """The code they signed up with and whose it is, or None"""
+        signup = getattr(user, "signup_code", None)
+        if signup is None:
+            return None
+        owner = signup.marketer.name if signup.marketer else self.get_name(signup.friend) if signup.friend else None
+        return {"code": signup.code, "owner": owner, "kind": "MARKETER" if signup.marketer_id else "FRIEND"}
 
     def get_name(self, user):
         return f"{user.first_name} {user.last_name}".strip() or user.email
