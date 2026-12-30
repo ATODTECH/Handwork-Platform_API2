@@ -17,6 +17,7 @@ from rest_framework import mixins, response, status, viewsets
 from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.permissions import IsAdminUser
 
+from main.emails import greeting, send_email
 from main.models import BankDetails, Notification, User
 from main.paystack import PaystackError, bank_code_for, create_recipient, resolve_account, send_transfer, verify_transfer
 from main.reauth import password_problem
@@ -73,16 +74,40 @@ def notify(withdrawal, message):
     Notification.objects.create(recipient=withdrawal.artisan, side="ARTISAN", message=message, notification_type="PAYMENT")
 
 
+def email_artisan(withdrawal, subject, message):
+    """Emails the artisan about their withdrawal, once the change it describes is saved"""
+    artisan = withdrawal.artisan
+    text = f"{greeting(artisan)}\n\n{message}\n\nThe HandWorkExpert team"
+    transaction.on_commit(lambda: send_email(artisan.email, subject, text))
+
+
+BANK_REFUSED = "The bank didn't accept the transfer."
+BANK_REVERSED = "The bank reversed the transfer."
+
+
 def mark_paid(withdrawal):
     withdrawal.status = "PAID"
     withdrawal.completed_at = timezone.now()
     withdrawal.save(update_fields=["status", "completed_at"])
     notify(withdrawal, f"₦{withdrawal.amount:,} has been sent to your {withdrawal.bank_name} account.")
+    email_artisan(
+        withdrawal, "Your withdrawal has been sent",
+        f"₦{withdrawal.amount:,} has been sent to your {withdrawal.bank_name} account ending in {withdrawal.account_number[-4:]}.\n\n"
+        "If it hasn't arrived after 24 hours, please contact support.",
+    )
 
 
 def mark_failed(withdrawal, reason):
     refund(withdrawal, "FAILED", reason)
     notify(withdrawal, f"We couldn't send ₦{withdrawal.amount:,} to your bank, so it's back in your balance. {reason}")
+    # Other reasons are about our Paystack account, which the artisan can't do anything about
+    next_step = (f"{reason} Please check your bank details, then try again." if reason in (BANK_REFUSED, BANK_REVERSED)
+                 else "Please try again. If it happens again, contact support.")
+    email_artisan(
+        withdrawal, "We couldn't send your withdrawal",
+        f"We couldn't send ₦{withdrawal.amount:,} to your {withdrawal.bank_name} account, so the money is back in your "
+        f"HandWorkExpert balance.\n\n{next_step}",
+    )
 
 
 def record_transfer(event, data):
@@ -96,7 +121,7 @@ def record_transfer(event, data):
         if event == "transfer.success" and withdrawal.status == "PROCESSING":
             mark_paid(withdrawal)
         elif event in ("transfer.failed", "transfer.reversed") and withdrawal.status in ("PROCESSING", "PAID"):
-            reason = "The bank reversed the transfer." if event == "transfer.reversed" else "The bank didn't accept the transfer."
+            reason = BANK_REVERSED if event == "transfer.reversed" else BANK_REFUSED
             mark_failed(withdrawal, reason)
         logger.info(f"{event} for withdrawal {withdrawal.id}: now {withdrawal.status}")
         return withdrawal
@@ -322,13 +347,18 @@ class AdminWithdrawalViewSet(viewsets.ReadOnlyModelViewSet):
             withdrawal.save(update_fields=["reviewed_by", "reviewed_at"])
             refund(withdrawal, "REJECTED", reason)
             notify(withdrawal, f"Your withdrawal of ₦{withdrawal.amount:,} wasn't approved, so it's back in your balance: {reason}")
+            email_artisan(
+                withdrawal, "Your withdrawal wasn't approved",
+                f"Your withdrawal of ₦{withdrawal.amount:,} wasn't approved, so the money is back in your HandWorkExpert "
+                f"balance.\n\nReason: {reason}\n\nIf you have any questions, please contact support.",
+            )
         return response.Response(self.get_serializer(withdrawal).data)
 
 
 # What a transfer's status on Paystack means for the withdrawal, when Paystack is asked directly
 TRANSFER_FAILURES = {
-    "failed": "The bank didn't accept the transfer.",
-    "reversed": "The bank reversed the transfer.",
+    "failed": BANK_REFUSED,
+    "reversed": BANK_REVERSED,
     "abandoned": "Paystack abandoned the transfer because no one entered the OTP in time.",
     "rejected": "Paystack didn't allow the transfer.",
     "blocked": "Paystack didn't allow the transfer.",
@@ -360,7 +390,7 @@ def send_withdrawal(pk, reason):
         if transfer_status == "success" and withdrawal.status == "PROCESSING":
             mark_paid(withdrawal)
         elif transfer_status == "failed" and withdrawal.status == "PROCESSING":
-            mark_failed(withdrawal, "The bank didn't accept the transfer.")
+            mark_failed(withdrawal, BANK_REFUSED)
         elif transfer_status == "otp":
             # Stays PROCESSING: Paystack waits for an OTP, which API transfers can't give
             withdrawal.note = OTP_NOTE
