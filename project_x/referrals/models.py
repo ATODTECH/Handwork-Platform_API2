@@ -53,7 +53,9 @@ class Marketer(models.Model):
     """Someone paid to sign people up in the field. They don't need an account; their code never changes hands."""
     name = models.CharField(max_length=150)
     phone = models.CharField(max_length=15, unique=True)
-    # The areas they cover, e.g. ["Yaba", "Ogudu"]
+    # Blank only for marketers added before this was asked for
+    state = models.CharField(max_length=40, default="")
+    # The areas they cover in that state, e.g. ["Yaba", "Ogudu"]
     areas = models.JSONField(default=list)
     code = models.CharField(max_length=6, unique=True, editable=False)
     # Off: the code can't be used for new sign-ups

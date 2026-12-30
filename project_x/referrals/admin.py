@@ -11,8 +11,8 @@ class ReferralCodeAdmin(admin.ModelAdmin):
 
 @admin.register(Marketer)
 class MarketerAdmin(admin.ModelAdmin):
-    list_display = ("name", "code", "phone", "is_active", "created_at")
-    list_filter = ("is_active",)
+    list_display = ("name", "code", "phone", "state", "is_active", "created_at")
+    list_filter = ("is_active", "state")
     search_fields = ("name", "code", "phone")
     readonly_fields = ("code",)
 
